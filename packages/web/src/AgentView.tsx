@@ -181,7 +181,8 @@ function caretRowTop(el: HTMLTextAreaElement, pos: number) {
  */
 const slashWord = (body: string) => body.trim().match(/^\/[^\s/]+(?=\s|$)/)?.[0];
 
-/** auto: now if the agent is free, else into agent-flow's queue for the end of its turn. steer: now, into the turn. */
+/** auto: now if the agent is free; while it works, into agent-flow's queue for the end of its turn (codex: into the
+ * running turn, as its own Enter does). steer: now, into the turn. */
 function sendOutgoing(pane: string, o: Outgoing, mode: "auto" | "steer" = o.steer ? "steer" : "auto") {
   outbox.update(pane, (list) => list.map((x) => (x.id === o.id ? { ...x, state: "sending", error: undefined } : x)));
   api<{ sent?: string; queued?: unknown }>("POST", "/prompt", { pane, text: o.body, attachments: o.files, mode })
@@ -252,7 +253,7 @@ function segments(entries: ChatEntry[]): Segment[] {
   return out;
 }
 
-export function AgentView({ paneId, agent, status, background, asleep, focused, onForked }: { paneId: string; agent: string; status?: string; background?: number; asleep?: string; focused: boolean; onForked?: (paneId: string) => void }) {
+export function AgentView({ paneId, agent, status, background, asleep, exited, focused, onForked }: { paneId: string; agent: string; status?: string; background?: number; asleep?: string; exited?: boolean; focused: boolean; onForked?: (paneId: string) => void }) {
   const [source, setSource] = useState<ChatSource | null | undefined>(undefined);
   const [reason, setReason] = useState<string>();
   const log = useRef(new Log());
@@ -708,7 +709,7 @@ export function AgentView({ paneId, agent, status, background, asleep, focused, 
           </button>
         )}
       </div>
-      <Composer paneId={paneId} agent={agent} working={status === "working"} focused={focused && !blocked} disabled={blocked} disabledHint={menu ? "Choose an option above" : overlay ? "Answer the notice above first" : undefined} onSlash={() => ((termByCommand.current = true), setShowTerm(true))} onMessage={() => termByCommand.current && ((termByCommand.current = false), setShowTerm(false))} history={() => messageHistory(log.current.entries, sentLog.get(paneId))} />
+      <Composer paneId={paneId} agent={agent} working={status === "working"} focused={focused && !blocked} disabled={blocked || !!exited} disabledHint={exited ? `${agent} exited — its conversation is still here; start it again in the terminal` : menu ? "Choose an option above" : overlay ? "Answer the notice above first" : undefined} onSlash={() => ((termByCommand.current = true), setShowTerm(true))} onMessage={() => termByCommand.current && ((termByCommand.current = false), setShowTerm(false))} history={() => messageHistory(log.current.entries, sentLog.get(paneId))} />
     </div>
   );
 }
@@ -1382,7 +1383,9 @@ function Composer({
             disabled
               ? (disabledHint ?? "Answer the question in the terminal above")
               : working
-                ? `${agent} is working — Enter queues for after this turn, ⌘/Ctrl+Enter steers it now`
+                ? agent === "codex"
+                  ? `${agent} is working — Enter adds it to this turn (it is submitted after the next tool call), ⌘/Ctrl+Enter sends it now`
+                  : `${agent} is working — Enter queues for after this turn, ⌘/Ctrl+Enter steers it now`
                 : `Message ${agent} — Enter to send, Shift+Enter for a new line, paste or drop images and files`
           }
           onChange={(e) => (setNav(paneId, undefined), setText(e.target.value))}
@@ -1419,7 +1422,12 @@ function Composer({
             Steer
           </button>
         )}
-        <button className="composer-send" disabled={!canSend} onClick={() => submit()} title={working ? `Queue: send when ${agent} finishes this turn (Enter)` : "Send (Enter)"}>
+        <button
+          className="composer-send"
+          disabled={!canSend}
+          onClick={() => submit()}
+          title={working ? (agent === "codex" ? `Send into this turn: ${agent} submits it after the next tool call (Enter)` : `Queue: send when ${agent} finishes this turn (Enter)`) : "Send (Enter)"}
+        >
           ↑
         </button>
       </div>

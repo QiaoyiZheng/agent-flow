@@ -16,6 +16,10 @@ interface Opts {
   /** Byte ranges of a transcript whose turns were rewound away (hidden until the agent writes the new branch). */
   cutsFor?: (path: string) => { from: number; to: number }[];
   screen: (paneId: string) => Promise<string>;
+  /** The conversation this view is showing: kept per pane, so the chat view still shows it after the agent exits. */
+  remember?: (paneId: string, agent: string, path: string) => void;
+  /** The agent that last ran in a pane and its conversation (Herdr reports none once the agent's process exits). */
+  lastAgent?: (paneId: string) => { agent: string; path?: string } | undefined;
 }
 
 interface Open {
@@ -49,13 +53,16 @@ export class ChatBridge {
     const pane = panes.find((p) => p.id === o.paneId);
     if (!pane) return this.opts.send({ type: "chat.reset", id, source: null, reason: "pane is gone", ops: [] });
     const known = this.opts.knownSession(o.paneId);
+    // the agent exited (Herdr reports none in the pane now): the conversation it had, still on disk, still shown
+    const last = !pane.agent ? this.opts.lastAgent?.(o.paneId) : undefined;
     const r = await resolveTranscript(fs, {
-      pane,
+      pane: last ? { ...pane, agent: last.agent, session: undefined } : pane,
       panes,
       knownSession: known?.id,
-      knownPath: known?.path,
-      argv: () => this.opts.argv(o.paneId).catch(() => []),
-      pids: this.opts.pids ? () => this.opts.pids!(o.paneId).catch(() => []) : undefined,
+      knownPath: last ? (last.path ?? known?.path) : known?.path,
+      // no process to ask once it exited: the conversation recorded while it ran is the one to show
+      argv: last ? async () => [] : () => this.opts.argv(o.paneId).catch(() => []),
+      pids: last ? async () => [] : this.opts.pids ? () => this.opts.pids!(o.paneId).catch(() => []) : undefined,
       screen: () => this.opts.screen(o.paneId),
     });
     if (o.closed) return;
@@ -74,6 +81,7 @@ export class ChatBridge {
     o.pending = undefined;
     if (o.tail && o.tail.source.path === r.source.path) return;
     const path = r.source.path;
+    this.opts.remember?.(o.paneId, r.source.agent, path);
     o.tail = new TranscriptTail(r.source, fs, undefined, this.opts.fsFor(o.paneId).remote ? WINDOW_RAW_REMOTE : WINDOW_RAW, () => this.opts.cutsFor?.(path) ?? []);
     const { ops } = await o.tail.read();
     if (!o.closed) this.opts.send({ type: "chat.reset", id, source: r.source, ops, more: o.tail.more });

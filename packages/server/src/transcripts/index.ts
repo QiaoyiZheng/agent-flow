@@ -358,8 +358,13 @@ export class LocalFS implements TranscriptFS {
 
   async codexRolloutOfPids(pids: number[]) {
     if (!validPids(pids).length) return undefined;
-    const p = Bun.spawnSync(["sh", "-c", openRolloutCmd(pids)], { stdout: "pipe", stderr: "ignore" });
-    return parseOpenRollout(p.stdout.toString());
+    // lsof over an agent's whole process tree can take seconds (a wedged child makes it wait): never on the
+    // server's own thread, and never for long
+    const p = Bun.spawn(["sh", "-c", openRolloutCmd(pids)], { stdout: "pipe", stderr: "ignore" });
+    const timer = setTimeout(() => p.kill(), 15_000);
+    const text = await new Response(p.stdout).text();
+    clearTimeout(timer);
+    return parseOpenRollout(text);
   }
 
   async geminiStartOfPids(pids: number[]) {
@@ -865,6 +870,8 @@ export async function resolveTranscript(fs: TranscriptFS, { pane, panes, knownSe
     const h = await codexHead(fs, path);
     return !!h && !h.subagent && (!herdr || !h.cwd || sameFolder(h.cwd, pane.cwd));
   };
+  // a pane can change agent (claude → codex, and back): a path recorded for the other agent parses to nothing here
+  if (knownPath && !!(await codexHead(fs, knownPath)) !== (agent === "codex")) knownPath = undefined;
   if (knownPath && (await fs.exists(knownPath)) && (await codexMine(knownPath))) return { source: { agent, path: knownPath, how: "session" } };
   if (knownSession) {
     const path = await byId(knownSession);
@@ -942,12 +949,23 @@ async function codexByTitle(fs: TranscriptFS, recent: { path: string }[], title:
   return recent.find((r) => ids.has(codexIdOf(r.path) ?? ""))?.path;
 }
 
-/** A codex rollout's folder and whether it is a subagent's thread, from its first line; undefined if it is gone. */
+/**
+ * A codex rollout's folder and whether it is a subagent's thread, from its session_meta; undefined if it is gone, or
+ * not a rollout at all. A pane can change agent, so the file a path names may be another agent's transcript (a claude
+ * one has "cwd" in its entries too, and parses to nothing as a rollout — that showed an empty conversation).
+ */
 export async function codexHead(fs: TranscriptFS, path: string): Promise<{ cwd?: string; subagent: boolean } | undefined> {
   const r = await fs.readFrom(path, 0, 8192).catch(() => undefined);
   if (!r) return undefined;
+  // created, the session_meta comes with it (codex resume writes nothing until the first turn)
+  if (r.size === 0) return { subagent: false };
   const head = r.data.toString("utf8");
-  const m = head.match(/"cwd":"((?:[^"\\]|\\.)*)"/);
+  // The first record is the session_meta. Its JSON is often longer than this window (base_instructions), so the
+  // record is recognized by its own fields instead of by parsing the line; a claude transcript starts with other
+  // records and has none of them.
+  const prefix = head.slice(0, 1024);
+  if (!/"type"\s*:\s*"session_meta"/.test(prefix)) return undefined;
+  const m = prefix.match(/"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"/);
   let cwd: string | undefined;
   try {
     cwd = m ? JSON.parse(`"${m[1]}"`) : undefined;

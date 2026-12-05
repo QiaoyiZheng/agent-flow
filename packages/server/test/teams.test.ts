@@ -808,12 +808,12 @@ async function setupRemote() {
       await o.flush();
     }
   };
-  return { home, rhome, local, remote, execs, w, o, call, step, replies, lead: ws.paneId, h };
+  return { home, rhome, cwd, local, remote, execs, w, o, call, step, replies, lead: ws.paneId, h };
 }
 
 describe("members on another machine", () => {
   test("af task --on: a plain member in the team's workspace there; its task typed in; its reply comes back", async () => {
-    const { o, remote, call, step, replies, lead, rhome } = await setupRemote();
+    const { o, remote, call, step, replies, lead, rhome, cwd } = await setupRemote();
     const r = await call("/task", { callerPane: lead, kind: "claude", task: "run the profile on the GPUs", name: "profile", machine: "gpu", cwd: "~/proj" });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ machine: "gpu", cwd: join(rhome, "proj") });
@@ -848,6 +848,9 @@ describe("members on another machine", () => {
     }
     expect(o.get(team).queue.at(-1)).toMatchObject({ kind: "turn", ticket: "T1", from: "profile" });
     expect(readFileSync(join(o.opts.home, "teams", team, "tickets", "T1", "result.md"), "utf8")).toContain("42 tokens/s");
+    // folders the UI may read this Mac's files from: the member's remote folder is not one of them
+    expect(o.localFolders()).toContain(cwd);
+    expect(o.localFolders()).not.toContain(join(rhome, "proj"));
   });
 
   test("a router's member there: protocol and codex profile written there, task.md mirrored, result.md brought back", async () => {

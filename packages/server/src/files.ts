@@ -43,8 +43,9 @@ export function checkReadable(path: string, roots: string[]) {
   const p = expandPath(path);
   if (!p.startsWith("/")) throw new AfError("bad_path", `not an absolute path: ${path}`);
   const abs = resolve(p);
-  const r = real(abs);
-  if (!roots.some((root) => r === root || r.startsWith(root.endsWith("/") ? root : `${root}/`)) && !roots.some((root) => abs === root || abs.startsWith(`${root}/`)))
+  // Only string work here: resolving the candidate on the file system would look up whatever it names (macOS
+  // automounts /home, and one lookup there can block the whole server), and roots already carry their real paths.
+  if (!roots.some((root) => abs === root || abs.startsWith(root.endsWith("/") ? root : `${root}/`)))
     throw new AfError("forbidden", `${abs} is outside your home folder and the run folders`, 403);
   return abs;
 }

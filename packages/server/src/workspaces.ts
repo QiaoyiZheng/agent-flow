@@ -84,6 +84,13 @@ interface Machine {
 /** A running agent remembered for after a Herdr restart (see Workspaces.known). */
 export type KnownAgent = SleepRecord & { shellPid: number; agentPid: number; paneCwd: string; at: string };
 
+/** The agent that last ran in a pane, and the conversation it had there (the chat view keeps showing it). */
+export interface LastAgent {
+  agent: string;
+  path?: string;
+  at: string;
+}
+
 const sameDir = (a: string, b: string) => {
   const t = (x: string) => x.replace(/\/+$/, "").replace(/^\/private\//, "/");
   return t(a) === t(b) || t(a).startsWith(`${t(b)}/`) || t(b).startsWith(`${t(a)}/`);
@@ -101,6 +108,13 @@ const BACKGROUND = { session: (pid: number) => claudeSession(pid), dir: (sid: st
 /** done/idle while background work runs is "background" (still at work, not finished). */
 export const effectiveStatus = (status: string, background: number) => ((status === "done" || status === "idle") && background > 0 ? "background" : status);
 const STATUS_RANK = ["blocked", "working", "background", "done", "idle", "unknown"];
+
+/**
+ * Agents whose own Enter, typed while they work, joins the running turn: codex shows "Messages to be submitted
+ * after next tool call" and sends it there. Others hold typed text until their turn ends (claude, gemini), so a
+ * message sent to them while working waits in agent-flow's queue.
+ */
+const JOINS_TURN: Record<string, true> = { codex: true };
 export function workspaceStatus(panes: HPane[], herdrStatus: string) {
   const statuses = panes.filter((p) => p.agent).map((p) => (p.asking ? "blocked" : effectiveStatus(p.agentStatus, p.background ?? 0) === "background" ? "working" : p.agentStatus));
   if (!statuses.length) return herdrStatus;
@@ -146,6 +160,13 @@ export class Workspaces {
    */
   private known: Record<string, KnownAgent> = {};
   private knownFile: string;
+  /**
+   * The agent that last ran in a pane and the conversation it had: after its process exits (Herdr then reports no
+   * agent there, and a terminal that drew in the alternate screen is empty), the chat view still shows that
+   * conversation. Forgotten when another agent starts in the pane, or the pane is gone. Saved across restarts.
+   */
+  private last: Record<string, LastAgent> = {};
+  private lastFile: string;
   private restoreChecked = new Map<string, number>();
   private restoring = false;
   private sleepOps = new Map<string, Promise<void>>();
@@ -179,6 +200,10 @@ export class Workspaces {
     this.knownFile = join(opts.home, "known-agents.json");
     try {
       if (existsSync(this.knownFile)) this.known = JSON.parse(readFileSync(this.knownFile, "utf8"));
+    } catch {}
+    this.lastFile = join(opts.home, "last-agents.json");
+    try {
+      if (existsSync(this.lastFile)) this.last = JSON.parse(readFileSync(this.lastFile, "utf8"));
     } catch {}
     this.asleepFile = join(opts.home, "asleep.json");
     try {
@@ -733,7 +758,30 @@ export class Workspaces {
           changed = true;
         }
       if (changed) this.saveStatus(key, since);
-      m.panes = snap.panes.map((x) => ({ ...x, machine: key, id: p(x.id), tabId: p(x.tabId), workspaceId: p(x.workspaceId), statusAt: since.get(x.id)?.at, asking: m.asking?.get(p(x.id)) || undefined, ...(bg.get(x.id) ? { background: bg.get(x.id) } : {}) }));
+      let lastChanged = false;
+      m.panes = snap.panes.map((x) => {
+        const id = p(x.id);
+        const last = this.last[id];
+        if (x.agent) {
+          // another agent started here: the conversation remembered before it is not what this pane shows any more
+          if (last && last.agent !== x.agent) {
+            delete this.last[id];
+            lastChanged = true;
+          }
+          return { ...x, machine: key, id, tabId: p(x.tabId), workspaceId: p(x.workspaceId), statusAt: since.get(x.id)?.at, asking: m.asking?.get(id) || undefined, ...(bg.get(x.id) ? { background: bg.get(x.id) } : {}) };
+        }
+        return { ...x, machine: key, id, tabId: p(x.tabId), workspaceId: p(x.workspaceId), statusAt: since.get(x.id)?.at, asking: m.asking?.get(id) || undefined, ...(bg.get(x.id) ? { background: bg.get(x.id) } : {}), ...(last ? { lastAgent: last.agent } : {}) };
+      });
+      {
+        // a pane that is gone takes its remembered conversation with it (its machine answered the poll: it is gone)
+        const live = new Set(m.panes.map((x) => x.id));
+        for (const id of Object.keys(this.last))
+          if (splitId(id).machine === key && !live.has(id)) {
+            delete this.last[id];
+            lastChanged = true;
+          }
+        if (lastChanged) writeFileSync(this.lastFile, JSON.stringify(this.last, null, 2));
+      }
       m.workspaces = m.workspaces.map((ws) => ({ ...ws, agentStatus: workspaceStatus(m.panes.filter((x) => x.workspaceId === ws.id), ws.agentStatus) }));
       void this.checkAsking(m);
       m.layouts = layouts;
@@ -1026,9 +1074,9 @@ export class Workspaces {
   }
 
   // -------------------------------------------------------------------------------------------
-  // the message queue: what the user sends while an agent works waits here, and goes out when the turn ends.
-  // Steering sends it at once: each agent takes text typed during a turn into that turn (claude and omp after
-  // the current tool call, codex right away).
+  // the message queue: what the user sends to a working claude or gemini waits here, and goes out when the turn
+  // ends (codex takes it into the turn itself: see JOINS_TURN). Steering sends it at once: each agent takes text
+  // typed during a turn into that turn (claude and omp after the current tool call, codex right away).
 
   /** Send now if the agent is free, else queue it for the end of its turn (or steer: send now regardless). */
   async send(pane: string, body: string, files: string[], mode: "auto" | "queue" | "steer" = "auto") {
@@ -1036,8 +1084,22 @@ export class Workspaces {
     if (!p.agent) throw new AfError("no_agent", `pane ${pane} has no agent to prompt`);
     const text = composePrompt(body, files);
     if (!text) throw new AfError("empty", "nothing to send");
-    const busy = this.busy(p) || (this.queue[pane]?.length ?? 0) > 0;
+    const waiting = this.queue[pane]?.length ?? 0;
+    const busy = this.busy(p) || waiting > 0;
     if (mode === "steer" && this.busy(p)) return { sent: text, ...(await this.steerNow(pane, text)) };
+    // codex takes text typed during its turn into that turn (it submits at the next tool call): type it in now,
+    // which is what the user gets typing in codex itself. Behind queued messages it keeps its place in line.
+    if (mode === "auto" && busy && waiting === 0 && JOINS_TURN[p.agent]) {
+      const typed = await this.prompt(pane, text, true).then(
+        () => true,
+        (e) => {
+          // a question or notice on screen takes the text as an answer: it waits for the end of the turn instead
+          if (e instanceof AfError && e.code === "agent_asking") return false;
+          throw e;
+        },
+      );
+      if (typed) return { sent: text };
+    }
     // stopped for being idle: it waits in the queue while the agent starts again (that takes seconds), then goes out
     if (mode === "queue" || (mode === "auto" && busy) || p.asleep) {
       const item: QueuedMessage = { id: Math.random().toString(36).slice(2, 10), body: body.trim(), files, at: this.now() };
@@ -1318,9 +1380,24 @@ export class Workspaces {
     return this.known[pane];
   }
 
+  /** The agent that last ran in a pane and its conversation: read when Herdr no longer reports an agent there. */
+  lastAgent(pane: string): LastAgent | undefined {
+    return this.last[this.canonId(pane)];
+  }
+
+  /** Remember the agent in a pane and its conversation, so the chat view still shows it after the agent exits. */
+  rememberLastAgent(pane: string, agent: string, path?: string) {
+    const id = this.canonId(pane);
+    const was = this.last[id];
+    if (was && was.agent === agent && was.path === path) return;
+    this.last[id] = { agent, path, at: this.now() };
+    writeFileSync(this.lastFile, JSON.stringify(this.last, null, 2));
+  }
+
   /** Remember how to start the agent in rec.pane again (sleep.ts calls it while the agent runs). */
   rememberAgent(rec: KnownAgent) {
     if (this.asleep[rec.pane]) return;
+    this.rememberLastAgent(rec.pane, rec.agent, rec.session?.path ?? rec.source?.path);
     const { source: _s, ...cmp } = rec;
     const was = this.known[rec.pane];
     if (was) {

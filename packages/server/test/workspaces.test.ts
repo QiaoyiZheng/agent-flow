@@ -183,6 +183,38 @@ describe("workspaces: mirror Herdr", () => {
     expect(leaves(w.model.layouts[ws.tabId]!.root).length).toBe(2);
     expect(pushes).toBeGreaterThan(0);
   });
+
+  test("an agent that exits leaves its conversation in the pane model, until another agent starts there or the pane is gone", async () => {
+    const { home, backend, w, ws } = await setup();
+    const pane = () => w.model.panes.find((p) => p.id === ws.paneId)!;
+    await backend.startAgent("c1", "codex", ws.paneId, []);
+    await w.refresh();
+    backend.panes.get(ws.paneId)!.agent = undefined; // codex exited: its shell is what is left
+    w.rememberLastAgent(ws.paneId, "codex", "/x/rollout-c1.jsonl");
+    await w.refresh();
+    // the chat view shows the conversation: the pane names the agent it last ran and says it exited
+    expect(pane()).toMatchObject({ agent: undefined, lastAgent: "codex" });
+
+    // a restart keeps it (the UI reloads, the conversation is still there)
+    w.stop();
+    const again = new Workspaces({ home, backend, paneEnv: () => ({}) });
+    await again.start(60_000);
+    expect(again.model.panes.find((p) => p.id === ws.paneId)).toMatchObject({ lastAgent: "codex" });
+    expect(again.lastAgent(ws.paneId)).toMatchObject({ agent: "codex", path: "/x/rollout-c1.jsonl", at: expect.any(String) });
+
+    // another agent starts there: the old conversation is not what this pane shows any more
+    await backend.startAgent("k1", "claude", ws.paneId, []);
+    await again.refresh();
+    expect(again.model.panes.find((p) => p.id === ws.paneId)?.lastAgent).toBeUndefined();
+    expect(again.lastAgent(ws.paneId)).toBeUndefined();
+
+    // the pane is gone: forgotten
+    again.rememberLastAgent(ws.paneId, "claude", "/x/c1.jsonl");
+    await backend.closePane(ws.paneId);
+    await again.refresh();
+    expect(again.lastAgent(ws.paneId)).toBeUndefined();
+    again.stop();
+  });
 });
 
 describe("background work on a remote machine", () => {
@@ -1011,6 +1043,24 @@ describe("the message queue and steering", () => {
     // gemini queues it until the turn ends; no key sends it sooner (Esc would stop the turn)
     const geminiBox = `\n${"▄".repeat(40)}\n >   Type your message or @path/to/file\n${"▀".repeat(40)}\n workspace (/directory)   /model`;
     expect(await steer("gemini", `  Queued (press ↑ to edit):\n    look at b.ts too\n\n ⠦ Thinking... (esc to cancel, 4s)${geminiBox}`)).toEqual({ prompts: ["look at b.ts too"], keys: [], sentNow: false });
+  });
+
+  test("a message to a working codex goes into its turn now, as its own Enter does; an approval on screen keeps it queued", async () => {
+    const { backend, w, ws } = await setup();
+    const pane = ws.paneId;
+    const codexBox = "\n› Ask Codex to do anything\n  GPT-6-Astra xhigh · ~";
+    backend.panes.get(pane)!.agent = { name: "codex", kind: "codex", args: [], status: "working" };
+    backend.screens.set(pane, `• Working (47s • esc to interrupt)${codexBox}`);
+    await w.refresh();
+    backend.prompts = [];
+    // codex submits text typed during a turn at its next tool call: typed in, not held back
+    expect(await w.send(pane, "also run the slow test", [])).toEqual({ sent: "also run the slow test" });
+    expect(backend.prompts.map((p) => p.text)).toEqual(["also run the slow test"]);
+    expect(w.queue[pane]).toBeUndefined();
+    // text typed while an approval is up would answer it: that one waits for the end of the turn
+    backend.screens.set(pane, ["Allow execution of: ls?", "", "❯ 1. Allow once", "  2. No", "", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\n"));
+    expect("queued" in (await w.send(pane, "and then the fast one", []))).toBe(true);
+    expect(w.queue[pane]!.map((q) => q.body)).toEqual(["and then the fast one"]);
   });
 
   test("right after a prompt, before Herdr sees the agent start, the next message still waits", async () => {

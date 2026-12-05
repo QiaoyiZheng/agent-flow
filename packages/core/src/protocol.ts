@@ -147,6 +147,11 @@ export interface HPane {
   workspaceId: string;
   /** Agent kind Herdr detected in the pane (claude, codex, ...), if any. */
   agent?: string;
+  /**
+   * The agent that last ran in this pane, when Herdr reports none now (its process exited): its conversation is still
+   * on disk, and the chat view keeps showing it.
+   */
+  lastAgent?: string;
   /** Herdr agent name, if the agent was started with a name. */
   agentName?: string;
   agentStatus: string;

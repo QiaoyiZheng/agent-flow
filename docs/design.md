@@ -331,12 +331,14 @@ server 每秒看一次 Herdr 的状态，再加上屏幕和对话记录：
 - **数据来源是 agent 自己写的对话记录，不是终端画面**（画面已被折叠、截断）：
   - claude：`~/.claude/projects/*/<session>.jsonl`。agent-flow 启动的 claude 一律加 `--session-id <uuid>` 和 `--settings ~/.agent-flow/claude-settings.json`；后者加一个 SessionStart hook（`af hook claude-session`），claude 启动、`/clear`、恢复会话时都会把 session id 和对话文件路径报给 agent-flow（实测可用，和用户自己的 settings 合并）。别人启动的 claude：先看进程参数里的 `--resume` / `--session-id`；同目录只有一个 claude 就取该目录最新的对话文件；**同目录有多个 claude**（如 rhv93 的 review 和 review3）时，把 pane 屏幕上的提问行（❯）和回答行（●）去掉空白和 markdown 符号后，与各候选文件的最后 2 MB 比对，命中最多且明显领先的那个就是它的（实测 rhv93 三个 claude 全部匹配正确）；比不出来才显示终端。
   - codex：Herdr 记录的 session id → `~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`。
+  - **换过 agent 的 pane**（2026-12-04）：记录下来的会话文件可能是另一种 agent 的（pane 以前跑 claude，现在跑 codex）。这种文件按 codex 解析出来是空的（渲染不出来、也翻不了页），现在先按文件格式判断归属：codex 的 rollout 以 `session_meta` 开头（这一行常常超过读头的 8 KB，所以按字段认，不整行解析），别的 agent 的记录没有；对不上的就丢掉，改用标题/Herdr 的 session id/文件夹+屏幕匹配去认。休眠记录（asleep.json）里存下的 source 也用同样规则校验过才用，停止 agent 时不会再把别家的文件记成它的会话。
   - omp：Herdr 直接记录的路径。
 - server 每 0.5 秒看一次文件有没有变长，只解析新增的行，通过 WebSocket 推给网页（实测：工具调用写入后约 1 秒内出现在网页上）。不是逐字流式：文件按"一段正文 / 一次工具调用"写入。
 - 这些文件格式没有文档、可能随版本变化：解析器对未知字段一律跳过；找不到或解析不了就显示终端并说明原因。实现：`packages/server/src/transcripts/`，测试：`packages/server/test/transcripts.test.ts`。
 - 查看器里打开的 markdown 文件用同一套渲染（含 LaTeX）。
 - **折叠**（用户要求）：连续的工具调用合成一行"N steps · Bash ×3 · edited calc.js"，默认折叠，点开是各个工具卡片，卡片再点开才显示命令、输出、diff。用户消息超过 4 行折叠，"show more" 展开。
 - **发出去的消息立刻显示**：发送后先在对话末尾显示一个虚线气泡（"sending…" → agent 忙时 "queued — the agent reads it after its current step"），等它出现在 agent 的对话记录里再变成正常消息。claude 在忙时收到的消息不记成普通 user 消息，而是 `queued_command` 类型的 attachment（实测），解析器按用户消息处理并去重。草稿（文字和正在上传的附件）按 pane 保存，切到别处再回来还在；文字还存在浏览器里，刷新也不丢。
+- **codex 忙时发送 = 进当前这一轮**（2026-12-01）：codex 自己接受"干活中打进去的字"，显示 `Messages to be submitted after next tool call`，在下一个工具调用处提交。agent-flow 对 codex 照此办理——忙时按 Enter 直接把消息打进 pane（不进 agent-flow 的队列），⌘/Ctrl+Enter 仍是它自己的"立即提交"（Esc）。claude、gemini 忙时打进去的字会等到这一轮结束才被处理，所以它们的消息仍旧进 agent-flow 的队列；屏幕上正显示审批/提问时不打字进去（那会变成对问题的回答），改为排队。
 - **我们自己的输入框**（用户要求，代替终端自带的输入行）：Enter 发送、Shift+Enter 换行、中文输入法组字时不误发。可以粘贴图片、拖入文件、点 ＋ 选文件，支持多个。文件先上传到 `~/.agent-flow/attachments/<日期>/<随机>-<名字>`，发送时在提示词最前面加：
   ```
   Read these attached files first:

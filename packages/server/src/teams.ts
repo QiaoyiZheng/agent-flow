@@ -334,9 +334,19 @@ export class Teams {
     return t ? Object.fromEntries(Object.values(t.state.members).filter((m) => m.status !== "exited" && !m.team).map((m) => [m.name, m.paneId])) : {};
   }
 
-  /** Folders a team's members work in (the UI may preview files there). */
-  folders(): string[] {
-    return [...this.teams.values()].flatMap((t) => [t.state.meta?.cwd, t.state.meta?.repo, ...Object.values(t.state.members).map((m) => m.cwd)].filter((x): x is string => !!x));
+  /**
+   * Folders a team's members work in on this Mac (the UI may preview files there). Remote members' folders are left
+   * out: they mean nothing to this file system, and looking one up here can block (macOS automounts /home).
+   */
+  localFolders(): string[] {
+    const local = (machine: string | undefined) => !machine || machine === "local";
+    return [...this.teams.values()].flatMap((t) => {
+      const machine = t.state.meta?.machine;
+      const memberCwds = Object.values(t.state.members)
+        .filter((m) => local(m.machine ?? machine))
+        .map((m) => m.cwd);
+      return [...(local(machine) ? [t.state.meta?.cwd, t.state.meta?.repo] : []), ...memberCwds].filter((x): x is string => !!x);
+    });
   }
 
   // -------------------------------------------------------------------------------------------

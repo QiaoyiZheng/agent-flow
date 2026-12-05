@@ -586,10 +586,13 @@ export async function handOver(w: Workspaces, access: TranscriptAccess, d: { pat
   });
 }
 
-/** Folders the UI may read files from: home, temp, agent-flow's home, and every team's folders. */
+/** Folders the UI may read files from: home, temp, agent-flow's home, and every local team's folders. */
 function fileRoots(o: Teams, home: string) {
-  return readableRoots([home, ...o.folders()]);
+  // Measured per request (the UI polls a previewed file): hundreds of members would cost a syscall each, every poll.
+  if (!rootsCache || Date.now() - rootsCache.at > 2000) rootsCache = { at: Date.now(), list: readableRoots([home, ...o.localFolders()]) };
+  return rootsCache.list;
 }
+let rootsCache: { at: number; list: string[] } | undefined;
 
 async function serveFile(o: Teams, w: Workspaces, home: string, url: URL): Promise<Response> {
   const machine = url.searchParams.get("machine");
@@ -728,6 +731,8 @@ export function serve(o: Teams, w: Workspaces, opts: { sock: string; port: numbe
           pids: (p) => w.processes(p).then((ps) => ps.map((x) => x.pid)),
           cutsFor: (path) => access.cuts.for(path),
           screen: (p) => w.read(p, 400),
+          remember: (pane, agent, path) => w.rememberLastAgent(pane, agent, path),
+          lastAgent: (pane) => w.lastAgent(pane),
         });
         // a rewind: chat views of that pane read the conversation again
         ws.data.cutsUnsub = access.cuts.onChange((pane) => ws.data.chat?.reload(pane));

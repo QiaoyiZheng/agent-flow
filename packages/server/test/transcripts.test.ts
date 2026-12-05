@@ -431,6 +431,18 @@ describe("finding and following transcripts", () => {
       expect(await resolveTranscript(fs, { pane: pane({ agent: "codex" }), panes: [], knownPath: elsewhere, argv: none, pids })).toEqual({ source: { agent: "codex", path: elsewhere, how: "session" } });
       expect(await codexHead(fs, review)).toEqual({ cwd: "/proj", subagent: true });
       expect(await codexHead(fs, join(day, "gone.jsonl"))).toBeUndefined();
+      // a pane that changed agent (claude → codex): the transcript recorded for it is the other agent's, and the chat
+      // view showed an empty conversation for it
+      const claudeFile = join(root, ".claude/projects/-proj", "11111111-2222-3333-4444-555555555555.jsonl");
+      expect(await codexHead(fs, claudeFile)).toBeUndefined();
+      expect(await resolveTranscript(fs, { pane: pane({ agent: "codex" }), panes: [], knownPath: claudeFile, argv: none, pids })).toMatchObject({ source: { agent: "codex", how: "folder" } });
+      // and the other way: a codex rollout recorded for a pane now running claude
+      expect(await resolveTranscript(fs, { pane: pane({ agent: "claude" }), panes: [], knownPath: mine, argv: none, pids })).toMatchObject({ source: { agent: "claude", how: "folder" } });
+      // a session_meta longer than the window read for the head (base_instructions: 27 KB in a real rollout) still
+      // marks a rollout
+      const long = join(day, "rollout-2026-11-26T19-00-00-01a20000-1111-7000-8000-000000000010.jsonl");
+      writeFileSync(long, JSON.stringify({ type: "session_meta", payload: { cwd: "/proj", base_instructions: { text: "x".repeat(26_000) } } }) + "\n");
+      expect(await codexHead(fs, long)).toEqual({ cwd: "/proj", subagent: false });
     });
 
   test("codex helpers: its start among ps lines, the thread of a file, the name in a title, renames", () => {

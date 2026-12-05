@@ -74,9 +74,11 @@ function PaneView({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
   const p = ctx.panes.get(paneId);
   const view = ctx.views[paneId];
   const runAgent = ctx.runAgents.get(paneId);
+  // an agent that exited: Herdr reports none, its conversation is remembered (the chat view still shows it)
+  const kind = p?.agent ?? p?.lastAgent;
   const [menu, setMenu] = useState(false);
   const focused = ctx.focused === paneId;
-  const renderable = !view && ["claude", "codex", "omp", "gemini"].includes(p?.agent ?? runAgent?.kind ?? "");
+  const renderable = !view && ["claude", "codex", "omp", "gemini"].includes(kind ?? runAgent?.kind ?? "");
   const [raw, setRaw] = useState(() => localStorage.getItem(`af-raw:${paneId}`) === "1");
   const toggleRaw = () => {
     localStorage.setItem(`af-raw:${paneId}`, raw ? "0" : "1");
@@ -104,12 +106,12 @@ function PaneView({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
     title = `${runAgent.name}${paneId === ctx.leadPane && runAgent.name !== "lead" ? " · lead" : ""}`;
     color = kindColor(runAgent.kind);
     status = p?.background && (p.agentStatus === "done" || p.agentStatus === "idle") ? "background" : p?.agentStatus;
-  } else if (p?.agent) {
+  } else if (kind) {
     icon = "●";
-    title = p.agentName ?? p.label ?? p.agent;
-    color = kindColor(p.agent);
+    title = p?.agentName ?? p?.label ?? kind;
+    color = kindColor(kind);
     // done/idle while it waits on background work: still at work
-    status = p.background && (p.agentStatus === "done" || p.agentStatus === "idle") ? "background" : p.agentStatus;
+    status = !p?.agent ? "exited" : p.background && (p.agentStatus === "done" || p.agentStatus === "idle") ? "background" : p.agentStatus;
   } else if (p?.label) title = p.label;
 
   return (
@@ -132,7 +134,7 @@ function PaneView({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
         <span className="title" title={view?.target ?? p?.cwd}>
           {title}
         </span>
-        {(runAgent || p?.agent) && <span className="kind" style={{ color }}>{runAgent?.kind ?? p?.agent}</span>}
+        {(runAgent || kind) && <span className="kind" style={{ color }}>{runAgent?.kind ?? kind}</span>}
         {status && (
           <span className={`st st-${status}`} title={status === "background" ? `${p?.background} background task${p?.background === 1 ? "" : "s"} still running (a Monitor or a background command): the turn ended, the work did not` : undefined}>
             {status === "background" ? `background · ${p?.background}` : status}
@@ -197,7 +199,7 @@ function PaneView({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
         {view ? (
           isUrl(view.target) ? <WebView url={view.target} /> : <FileView path={view.target} paneId={paneId} machine={view.machine} />
         ) : renderable && !raw ? (
-          <AgentView paneId={paneId} agent={title} status={p?.agentStatus} background={p?.background} asleep={p?.asleep} focused={focused} onForked={(id) => ctx.onFocus(id)} />
+          <AgentView paneId={paneId} agent={title} status={p?.agentStatus} background={p?.background} asleep={p?.asleep} exited={!p?.agent && !!p?.lastAgent} focused={focused} onForked={(id) => ctx.onFocus(id)} />
         ) : (
           <Terminal paneId={paneId} autoFocus={focused} />
         )}

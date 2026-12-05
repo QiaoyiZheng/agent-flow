@@ -16,7 +16,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ChatSource, HPane } from "@af/core";
-import type { TranscriptAccess } from "./access.ts";
+import type { TranscriptAccess, TranscriptResolution } from "./access.ts";
 import { inputText } from "./controls.ts";
 import { codexHead } from "./transcripts/index.ts";
 import { AfError } from "./errors.ts";
@@ -629,13 +629,17 @@ export class Sleeper {
   }
 
   /** How to start the agent in `p` (process `me`) again on its conversation; undefined when that is not known. */
-  private async record(p: HPane, me: { pid: number; argv: string[] }, resolved?: Awaited<ReturnType<TranscriptAccess["resolve"]>>): Promise<SleepRecord | undefined> {
+  private async record(p: HPane, me: { pid: number; argv: string[] }, resolved?: TranscriptResolution): Promise<SleepRecord | undefined> {
     const r = resolved ?? (await this.access.resolve(p.id));
-    const source = "source" in r && !r.source.pending ? r.source : undefined;
+    let source = "source" in r && !r.source.pending ? r.source : undefined;
     const fs = this.access.fsFor(p.id).fs;
+    // codex: only a rollout names a conversation it can resume (a pane can change agent, and another agent's file
+    // names a foreign id), and a subagent's thread (auto-review's) is never resumed in a pane
+    if (p.agent === "codex" && source) {
+      const rollout = await codexHead(fs, source.path);
+      if (!rollout || rollout.subagent) source = undefined;
+    }
     const head = p.agent === "gemini" && source ? (await fs.readFrom(source.path, 0, 64 * 1024).catch(() => undefined))?.data.toString("utf8") : undefined;
-    // a codex subagent's thread (auto-review's) is never resumed in a pane: it would run on that thread's model
-    if (p.agent === "codex" && source && (await codexHead(fs, source.path))?.subagent) return undefined;
     const session = sessionOf(p.agent!, source, p.session, head);
     const args = agentArgs(p.agent!, me.argv);
     if (!session || !resumeArgs(p.agent!, args, session)) return undefined;
