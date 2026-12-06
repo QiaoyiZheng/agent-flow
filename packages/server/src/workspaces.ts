@@ -174,11 +174,12 @@ export class Workspaces {
   private machines = new Map<string, Machine>();
   private listeners = new Set<() => void>();
   private refreshing?: Promise<void>;
+  /** A refresh asked for while one is running: it starts after it (callers get a pass that saw their change). */
+  private queued?: Promise<void>;
   /** Per machine: its refresh in flight, so the timer and an operation that changed it do not do it twice at once. */
   private refreshingOne = new Map<string, Promise<void>>();
   /** Machines a refresh was asked for while one was running: its snapshot predates the change, so one more follows. */
   private refreshAgain = new Set<string>();
-  private again = false;
   private timer?: ReturnType<typeof setInterval>;
   private debounce?: ReturnType<typeof setTimeout>;
   private lastJson = "";
@@ -531,23 +532,28 @@ export class Workspaces {
 
   /** Re-read Herdr on every connected machine. Concurrent calls collapse into one follow-up refresh. */
   refresh(): Promise<void> {
-    if (this.refreshing) {
-      this.again = true;
-      return this.refreshing;
+    if (!this.refreshing) {
+      const pass = this.refreshPass();
+      this.refreshing = pass;
+      void pass.finally(() => {
+        if (this.refreshing === pass) this.refreshing = undefined;
+      });
+      return pass;
     }
-    this.refreshing = (async () => {
-      try {
-        do {
-          this.again = false;
-          await Promise.all([...this.machines.values()].map((m) => this.refreshOne(m)));
-          this.publish();
-          void this.drainQueues();
-        } while (this.again);
-      } finally {
-        this.refreshing = undefined;
-      }
-    })();
-    return this.refreshing;
+    // a pass is running, and it may have read the model before whatever the caller just changed: the caller gets a
+    // pass that starts after it. Never the running one twice over — Herdr's lifecycle events alone ask for a refresh
+    // every ~100 ms, and a caller that awaited the endless chain (start, connect) would wait for it to stop.
+    this.queued ??= this.refreshing.then(() => {
+      this.queued = undefined;
+      return this.refresh();
+    });
+    return this.queued;
+  }
+
+  private async refreshPass() {
+    await Promise.all([...this.machines.values()].map((m) => this.refreshOne(m)));
+    this.publish();
+    void this.drainQueues();
   }
 
   /**
