@@ -331,7 +331,7 @@ server 每秒看一次 Herdr 的状态，再加上屏幕和对话记录：
 - **数据来源是 agent 自己写的对话记录，不是终端画面**（画面已被折叠、截断）：
   - claude：`~/.claude/projects/*/<session>.jsonl`。agent-flow 启动的 claude 一律加 `--session-id <uuid>` 和 `--settings ~/.agent-flow/claude-settings.json`；后者加一个 SessionStart hook（`af hook claude-session`），claude 启动、`/clear`、恢复会话时都会把 session id 和对话文件路径报给 agent-flow（实测可用，和用户自己的 settings 合并）。别人启动的 claude：先看进程参数里的 `--resume` / `--session-id`；同目录只有一个 claude 就取该目录最新的对话文件；**同目录有多个 claude**（如 rhv93 的 review 和 review3）时，把 pane 屏幕上的提问行（❯）和回答行（●）去掉空白和 markdown 符号后，与各候选文件的最后 2 MB 比对，命中最多且明显领先的那个就是它的（实测 rhv93 三个 claude 全部匹配正确）；比不出来才显示终端。
   - codex：Herdr 记录的 session id → `~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`。
-  - **换过 agent 的 pane**（2026-12-04）：记录下来的会话文件可能是另一种 agent 的（pane 以前跑 claude，现在跑 codex）。这种文件按 codex 解析出来是空的（渲染不出来、也翻不了页），现在先按文件格式判断归属：codex 的 rollout 以 `session_meta` 开头（这一行常常超过读头的 8 KB，所以按字段认，不整行解析），别的 agent 的记录没有；对不上的就丢掉，改用标题/Herdr 的 session id/文件夹+屏幕匹配去认。休眠记录（asleep.json）里存下的 source 也用同样规则校验过才用，停止 agent 时不会再把别家的文件记成它的会话。
+  - **换过 agent 的 pane**（2026-12-04）：记录下来的会话文件可能是另一种 agent 的（pane 以前跑 claude，现在跑 codex）。这种文件按 codex 解析出来是空的（渲染不出来、也翻不了页），现在先按文件格式判断归属：codex 的 rollout 以 `session_meta` 开头（这一行常常超过读头的 8 KB，所以按字段认，不整行解析），别的 agent 的记录没有；对不上的就丢掉，改用标题/Herdr 的 session id/文件夹+屏幕匹配去认。会话记录（sessions.json）和休眠记录（asleep.json）里存下的也按同样规则校验过才用：记录的路径属于另一种 agent 就整条忽略（否则会落进"还没写东西"的 pending，界面显示成 "New conversation"），停止 agent 时不会再把别家的文件记成它的会话。
   - omp：Herdr 直接记录的路径。
 - server 每 0.5 秒看一次文件有没有变长，只解析新增的行，通过 WebSocket 推给网页（实测：工具调用写入后约 1 秒内出现在网页上）。不是逐字流式：文件按"一段正文 / 一次工具调用"写入。
 - 这些文件格式没有文档、可能随版本变化：解析器对未知字段一律跳过；找不到或解析不了就显示终端并说明原因。实现：`packages/server/src/transcripts/`，测试：`packages/server/test/transcripts.test.ts`。

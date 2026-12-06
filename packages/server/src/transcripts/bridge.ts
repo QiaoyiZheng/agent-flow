@@ -3,7 +3,7 @@
 // transcript can be found yet (a fresh agent writes its file only after the first turn), it keeps retrying.
 
 import type { ClientPush, HPane, ServerPush } from "@af/core";
-import { type TranscriptFS, TranscriptTail, WINDOW_RAW, WINDOW_RAW_REMOTE, resolveTranscript } from "./index.ts";
+import { type TranscriptFS, TranscriptTail, WINDOW_RAW, WINDOW_RAW_REMOTE, resolveTranscript, sessionAgent } from "./index.ts";
 
 interface Opts {
   /** File access for the machine a pane is on. */
@@ -52,14 +52,19 @@ export class ChatBridge {
     const panes = this.opts.panes();
     const pane = panes.find((p) => p.id === o.paneId);
     if (!pane) return this.opts.send({ type: "chat.reset", id, source: null, reason: "pane is gone", ops: [] });
-    const known = this.opts.knownSession(o.paneId);
-    // the agent exited (Herdr reports none in the pane now): the conversation it had, still on disk, still shown
+    const kept = this.opts.knownSession(o.paneId);
+    // a session kept for the pane may be another agent's (the pane changed agent): it resolves to "nothing written
+    // yet", which the chat showed as a new conversation
+    const known = kept && (!kept.path || !pane.agent || sessionAgent(kept.path) === pane.agent) ? kept : undefined;
+    // the agent exited (Herdr reports none in the pane now): the conversation it had, still on disk, still shown.
+    // Only what was recorded for it then: the session agent-flow keeps for the pane may be another agent's (the pane
+    // changed agent), and that one resolved to "nothing written yet" — a "new conversation" that never was.
     const last = !pane.agent ? this.opts.lastAgent?.(o.paneId) : undefined;
     const r = await resolveTranscript(fs, {
       pane: last ? { ...pane, agent: last.agent, session: undefined } : pane,
       panes,
-      knownSession: known?.id,
-      knownPath: last ? (last.path ?? known?.path) : known?.path,
+      knownSession: last ? undefined : known?.id,
+      knownPath: last ? last.path : known?.path,
       // no process to ask once it exited: the conversation recorded while it ran is the one to show
       argv: last ? async () => [] : () => this.opts.argv(o.paneId).catch(() => []),
       pids: last ? async () => [] : this.opts.pids ? () => this.opts.pids!(o.paneId).catch(() => []) : undefined,
@@ -71,6 +76,11 @@ export class ChatBridge {
       return;
     }
     if (r.source.pending) {
+      // exited, and its conversation is not on disk any more: saying "new conversation" would offer to write one
+      if (last) {
+        if (!o.tail) this.opts.send({ type: "chat.reset", id, source: null, reason: `${last.agent} exited; its conversation is not on disk any more`, ops: [] });
+        return;
+      }
       // locked, nothing written yet: an empty conversation now; re-resolving soon swaps the real one in
       const key = `${r.source.agent}:${r.source.path}`;
       if (o.pending === key && !o.tail) return;

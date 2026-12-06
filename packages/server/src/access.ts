@@ -4,7 +4,7 @@ import type { ChatSource, HPane } from "@af/core";
 import type { Teams } from "./teams.ts";
 import type { Workspaces } from "./workspaces.ts";
 import { join } from "node:path";
-import { LocalFS, SshFS, type TranscriptFS, codexHead, resolveTranscript } from "./transcripts/index.ts";
+import { LocalFS, SshFS, type TranscriptFS, codexHead, resolveTranscript, sessionAgent } from "./transcripts/index.ts";
 import { Cuts } from "./rewind.ts";
 import { Deliveries } from "./deliveries.ts";
 import { peekTranscript } from "./transcripts/peek.ts";
@@ -38,17 +38,19 @@ export function makeTranscriptAccess(o: Teams, w: Workspaces) {
       const codexFile = !!(await codexHead(fsFor(paneId).fs, asleep.source.path));
       if (codexFile === (pane.agent === "codex")) return { source: asleep.source };
     }
-    const k = known(paneId);
+    const kept = known(paneId);
+    // a session kept for the pane may be another agent's (the pane changed agent): not what it shows
+    const k = kept && (!kept.path || !pane.agent || sessionAgent(kept.path) === pane.agent) ? kept : undefined;
     const fs = fsFor(paneId).fs;
     // the agent exited (Herdr reports none in the pane now): its conversation as it was, still on disk, still shown —
     // a terminal alone would be empty after an agent that drew in the alternate screen (codex)
     const last = !pane.agent ? w.lastAgent(paneId) : undefined;
     if (last) {
+      // only what was recorded for it then: the session kept for the pane may be another agent's (it changed agent)
       const r = await resolveTranscript(fs, {
         pane: { ...pane, agent: last.agent, session: undefined },
         panes,
-        knownPath: last.path ?? k?.path,
-        knownSession: k?.id,
+        knownPath: last.path,
         argv: async () => [],
         pids: async () => [],
       });

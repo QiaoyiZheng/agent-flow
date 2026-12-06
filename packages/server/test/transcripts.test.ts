@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChatOp, HPane } from "@af/core";
 import { parseClaude, parseCodex, parseOmp } from "../src/transcripts/parse.ts";
-import { LocalFS, SshFS, type TranscriptFS, TranscriptTail, chatImage, claudeTitle, codexHead, codexIdOf, codexTitleName, idsNamed, matchByScreen, parseCodexStart, resolveTranscript, screenSnippets } from "../src/transcripts/index.ts";
+import { LocalFS, SshFS, type TranscriptFS, TranscriptTail, chatImage, claudeTitle, codexHead, codexIdOf, codexTitleName, idsNamed, matchByScreen, parseCodexStart, resolveTranscript, screenSnippets, sessionAgent } from "../src/transcripts/index.ts";
 
 const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -438,6 +438,9 @@ describe("finding and following transcripts", () => {
       expect(await resolveTranscript(fs, { pane: pane({ agent: "codex" }), panes: [], knownPath: claudeFile, argv: none, pids })).toMatchObject({ source: { agent: "codex", how: "folder" } });
       // and the other way: a codex rollout recorded for a pane now running claude
       expect(await resolveTranscript(fs, { pane: pane({ agent: "claude" }), panes: [], knownPath: mine, argv: none, pids })).toMatchObject({ source: { agent: "claude", how: "folder" } });
+      // a session kept for the pane may be another agent's (the pane changed agent): known by where its file lives, so
+      // the chat view does not take it as this agent's (it showed a "New conversation" for an exited codex)
+      expect([sessionAgent(claudeFile), sessionAgent(mine), sessionAgent("/x/y.jsonl")]).toEqual(["claude", "codex", undefined]);
       // a session_meta longer than the window read for the head (base_instructions: 27 KB in a real rollout) still
       // marks a rollout
       const long = join(day, "rollout-2026-11-26T19-00-00-01a20000-1111-7000-8000-000000000010.jsonl");

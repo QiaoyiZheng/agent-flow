@@ -973,6 +973,13 @@ export async function codexHead(fs: TranscriptFS, path: string): Promise<{ cwd?:
   return { cwd, subagent: codexSubagentHead(head) };
 }
 
+/**
+ * The agent a transcript path belongs to, from where that agent keeps its transcripts: a pane can change agent, and
+ * the session kept for it then names another agent's file ("New conversation" for a codex whose pane ran claude).
+ */
+export const sessionAgent = (path: string | undefined) =>
+  path?.includes("/.claude/") ? "claude" : path?.includes("/.codex/") ? "codex" : path?.includes("/.omp/") ? "omp" : path?.includes("/.gemini/") ? "gemini" : undefined;
+
 /** The same folder, or one inside the other (macOS shows /tmp as /private/tmp). */
 const sameFolder = (a: string, b: string) => {
   const t = (x: string) => x.replace(/\/+$/, "").replace(/^\/private\//, "/");
