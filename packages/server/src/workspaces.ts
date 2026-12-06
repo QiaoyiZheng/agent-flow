@@ -8,7 +8,7 @@
 
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { type AgentKind, type HLayout, type HMachine, type HPane, type HTab, type HWorkspace, type HerdrModel, type LayoutNode, type QueuedMessage, type ShowRequest, type SplitDirection, type ViewRec, MACHINE_SEP, splitId } from "@af/core";
+import { AGENT_KINDS, type AgentKind, type HLayout, type HMachine, type HPane, type HTab, type HWorkspace, type HerdrModel, type LayoutNode, type QueuedMessage, type ShowRequest, type SplitDirection, type ViewRec, MACHINE_SEP, splitId } from "@af/core";
 import type { TerminalBackend } from "./herdr.ts";
 import { AfError } from "./errors.ts";
 import { composePrompt, saveLocal, stamp } from "./attachments.ts";
@@ -16,7 +16,7 @@ import { type RemoteMachine, machineKey, sq } from "./remote.ts";
 import { type Menu, type Overlay, keysToChoose, parseMenu, screenOverlay } from "./menu.ts";
 import { REWIND_HINT, STEER_NOW, clearBoxKeys, controlSteps, inputText } from "./controls.ts";
 import { claudeSession, parseRemoteCounts, remoteCheckScript, runningTasks, taskDir } from "./background.ts";
-import { type SleepRecord, dropMissingFiles, resumeArgs } from "./sleep.ts";
+import { type SleepRecord, dropMissingFiles, keptOptions, resumeArgs, sessionOf } from "./sleep.ts";
 import { type Exec, remoteStat } from "./remote-files.ts";
 
 /** What Workspaces needs from a remote connection (RemoteMachine, or a fake in tests). */
@@ -88,6 +88,10 @@ export type KnownAgent = SleepRecord & { shellPid: number; agentPid: number; pan
 export interface LastAgent {
   agent: string;
   path?: string;
+  /** Its Herdr agent name and what it was started with: a message to the exited pane starts it again on these. */
+  name?: string;
+  args?: string[];
+  cwd?: string;
   at: string;
 }
 
@@ -1121,9 +1125,19 @@ export class Workspaces {
   /** Send now if the agent is free, else queue it for the end of its turn (or steer: send now regardless). */
   async send(pane: string, body: string, files: string[], mode: "auto" | "queue" | "steer" = "auto") {
     const p = this.pane(pane);
-    if (!p.agent) throw new AfError("no_agent", `pane ${pane} has no agent to prompt`);
     const text = composePrompt(body, files);
     if (!text) throw new AfError("empty", "nothing to send");
+    // an agent that exited (its process is gone, a shell is what is left): a message starts it again, on the
+    // conversation it had, and goes out when it is up (as a sleeping agent does)
+    if (!p.agent && !this.asleep[pane]) {
+      if (!this.last[pane]) throw new AfError("no_agent", `pane ${pane} has no agent to prompt`);
+      const item: QueuedMessage = { id: Math.random().toString(36).slice(2, 10), body: body.trim(), files, at: this.now() };
+      (this.queue[pane] ??= []).push(item);
+      this.saveQueue();
+      void this.resumeExited(pane).catch((e) => this.opts.notify?.("error", `resume:${pane}`, `could not start ${this.last[pane]?.agent ?? "the agent"} in ${pane} again`, (e as Error).message));
+      return { queued: item, waking: true };
+    }
+    if (!p.agent) throw new AfError("no_agent", `pane ${pane} has no agent to prompt`);
     const waiting = this.queue[pane]?.length ?? 0;
     const busy = this.busy(p) || waiting > 0;
     if (mode === "steer" && this.busy(p)) return { sent: text, ...(await this.steerNow(pane, text)) };
@@ -1426,18 +1440,19 @@ export class Workspaces {
   }
 
   /** Remember the agent in a pane and its conversation, so the chat view still shows it after the agent exits. */
-  rememberLastAgent(pane: string, agent: string, path?: string) {
+  rememberLastAgent(pane: string, agent: string, path?: string, how: { name?: string; args?: string[]; cwd?: string } = {}) {
     const id = this.canonId(pane);
     const was = this.last[id];
-    if (was && was.agent === agent && was.path === path) return;
-    this.last[id] = { agent, path, at: this.now() };
+    const next: LastAgent = { agent, path, ...(how.name ? { name: how.name } : {}), ...(how.args ? { args: how.args } : {}), ...(how.cwd ? { cwd: how.cwd } : {}), at: this.now() };
+    if (was && was.agent === next.agent && was.path === next.path && was.name === next.name && JSON.stringify(was.args) === JSON.stringify(next.args) && was.cwd === next.cwd) return;
+    this.last[id] = next;
     writeFileSync(this.lastFile, JSON.stringify(this.last, null, 2));
   }
 
   /** Remember how to start the agent in rec.pane again (sleep.ts calls it while the agent runs). */
   rememberAgent(rec: KnownAgent) {
     if (this.asleep[rec.pane]) return;
-    this.rememberLastAgent(rec.pane, rec.agent, rec.session?.path ?? rec.source?.path);
+    this.rememberLastAgent(rec.pane, rec.agent, rec.session?.path ?? rec.source?.path, { name: rec.name, args: rec.args, cwd: rec.cwd });
     const { source: _s, ...cmp } = rec;
     const was = this.known[rec.pane];
     if (was) {
@@ -1661,7 +1676,8 @@ export class Workspaces {
   async wake(pane: string): Promise<boolean> {
     await this.sleepOps.get(pane)?.catch(() => {});
     const rec = this.asleep[pane];
-    if (!rec) return false;
+    // not stopped by agent-flow but exited by hand: its pane is a shell, its conversation is remembered
+    if (!rec) return this.resumeExited(pane);
     let op = this.wakeOps.get(pane);
     if (!op) {
       op = (async () => {
@@ -1689,11 +1705,7 @@ export class Workspaces {
           if (!res.ok && res.code !== "agent_not_ready") throw new AfError("resume_failed", `${rec.agent} did not start again (${res.code}: ${res.message})`);
         } else {
           await r.backend.runInPane(r.raw, `cd ${sq(rec.cwd)} && ${[rec.bin, ...args].map(sq).join(" ")}`);
-          await Bun.sleep(1500);
-          for (const end = Date.now() + 90_000; Date.now() < end; await Bun.sleep(300)) {
-            const screen = await r.backend.readScreen(r.raw, true).catch(() => "");
-            if (inputText(rec.agent, screen) !== undefined || parseMenu(screen, rec.agent) || screenOverlay(screen, rec.agent)?.hint) break;
-          }
+          await this.awaitAgentReady(pane, rec.agent);
         }
         delete this.asleep[pane];
         this.saveAsleep();
@@ -1704,6 +1716,55 @@ export class Workspaces {
     await op;
     await this.refresh();
     return true;
+  }
+
+  /**
+   * Start an agent that exited again in its pane, on the conversation it had (a message to it does this): codex
+   * resumes its thread, or starts fresh when that is gone. False if the pane has a live agent, or nothing about it
+   * was remembered while it ran.
+   */
+  private async resumeExited(pane: string): Promise<boolean> {
+    const id = this.canonId(pane);
+    const rec = this.last[id];
+    const p = this.model.panes.find((x) => x.id === id);
+    if (!rec || p?.agent) return false;
+    let op = this.wakeOps.get(pane);
+    if (!op) {
+      op = (async () => {
+        const r = this.route(pane);
+        const kind = AGENT_KINDS.find((k) => k === rec.agent);
+        const session = sessionOf(rec.agent, rec.path && kind ? { agent: kind, path: rec.path, how: "session" } : undefined, undefined);
+        // on its conversation; a fresh one when that is not on disk any more (keptOptions: its flags without resume)
+        const args = resumeArgs(rec.agent, rec.args ?? [], session ?? {}) ?? keptOptions(rec.agent, rec.args ?? []);
+        if (rec.name) {
+          // a named agent (a team member) comes back under its name, as Herdr started it
+          let res = await r.backend.startAgent(rec.name, rec.agent as AgentKind, r.raw, args);
+          for (let i = 0; i < 12 && !res.ok && /busy/.test(res.code); i++) {
+            await Bun.sleep(500);
+            res = await r.backend.startAgent(rec.name, rec.agent as AgentKind, r.raw, args);
+          }
+          if (!res.ok && res.code !== "agent_not_ready") throw new AfError("resume_failed", `${rec.agent} did not start again (${res.code}: ${res.message})`);
+        } else {
+          await r.backend.runInPane(r.raw, `cd ${sq(rec.cwd ?? p?.cwd ?? "~")} && ${[rec.agent, ...args].map(sq).join(" ")}`);
+          await this.awaitAgentReady(pane, rec.agent);
+        }
+        this.changed(r.m.meta.id);
+      })().finally(() => this.wakeOps.delete(pane));
+      this.wakeOps.set(pane, op);
+    }
+    await op;
+    await this.refresh();
+    return true;
+  }
+
+  /** Wait until the agent's input box is drawn again (or it asks something, like a folder-trust question). */
+  private async awaitAgentReady(pane: string, agent: string) {
+    const r = this.route(pane);
+    await Bun.sleep(1500);
+    for (const end = Date.now() + 90_000; Date.now() < end; await Bun.sleep(300)) {
+      const screen = await r.backend.readScreen(r.raw, true).catch(() => "");
+      if (inputText(agent, screen) !== undefined || parseMenu(screen, agent) || screenOverlay(screen, agent)?.hint) return;
+    }
   }
 
   processes(pane: string) {

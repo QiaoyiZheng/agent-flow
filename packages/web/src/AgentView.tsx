@@ -709,7 +709,7 @@ export function AgentView({ paneId, agent, status, background, asleep, exited, f
           </button>
         )}
       </div>
-      <Composer paneId={paneId} agent={agent} working={status === "working"} focused={focused && !blocked} disabled={blocked || !!exited} disabledHint={exited ? `${agent} exited — its conversation is still here; start it again in the terminal` : menu ? "Choose an option above" : overlay ? "Answer the notice above first" : undefined} onSlash={() => ((termByCommand.current = true), setShowTerm(true))} onMessage={() => termByCommand.current && ((termByCommand.current = false), setShowTerm(false))} history={() => messageHistory(log.current.entries, sentLog.get(paneId))} />
+      <Composer paneId={paneId} agent={agent} working={status === "working"} focused={focused && !blocked} disabled={blocked} disabledHint={menu ? "Choose an option above" : overlay ? "Answer the notice above first" : undefined} exited={!!exited} onSlash={() => ((termByCommand.current = true), setShowTerm(true))} onMessage={() => termByCommand.current && ((termByCommand.current = false), setShowTerm(false))} history={() => messageHistory(log.current.entries, sentLog.get(paneId))} />
     </div>
   );
 }
@@ -1232,6 +1232,7 @@ function Composer({
   focused,
   disabled,
   disabledHint,
+  exited,
   onSlash,
   onMessage,
   working,
@@ -1242,6 +1243,8 @@ function Composer({
   focused: boolean;
   disabled: boolean;
   disabledHint?: string;
+  /** The agent exited; sending a message starts it again on its conversation. */
+  exited?: boolean;
   /** One of the agent's built-in commands was sent (its terminal shows what the command shows). */
   onSlash: () => void;
   /** Anything else was sent. */
@@ -1382,11 +1385,13 @@ function Composer({
           placeholder={
             disabled
               ? (disabledHint ?? "Answer the question in the terminal above")
-              : working
-                ? agent === "codex"
-                  ? `${agent} is working — Enter adds it to this turn (it is submitted after the next tool call), ⌘/Ctrl+Enter sends it now`
-                  : `${agent} is working — Enter queues for after this turn, ⌘/Ctrl+Enter steers it now`
-                : `Message ${agent} — Enter to send, Shift+Enter for a new line, paste or drop images and files`
+              : exited
+                ? `${agent} exited — a message starts it again on its conversation`
+                : working
+                  ? agent === "codex"
+                    ? `${agent} is working — Enter adds it to this turn (it is submitted after the next tool call), ⌘/Ctrl+Enter sends it now`
+                    : `${agent} is working — Enter queues for after this turn, ⌘/Ctrl+Enter steers it now`
+                  : `Message ${agent} — Enter to send, Shift+Enter for a new line, paste or drop images and files`
           }
           onChange={(e) => (setNav(paneId, undefined), setText(e.target.value))}
           onPaste={(e) => {

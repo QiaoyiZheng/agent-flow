@@ -502,6 +502,32 @@ describe("workspaces: remote machines", () => {
     w.stop();
   });
 
+  test("a message to an agent that exited starts it again on its conversation, then goes out", async () => {
+    const { home, backend, w, ws } = await setup();
+    const pane = ws.paneId;
+    const id = "01a24973-d5bf-7f00-addd-ebc8b4919541";
+    const rollout = `${home}/.codex/sessions/2026/12/06/rollout-2026-12-06T11-44-19-${id}.jsonl`;
+    w.rememberLastAgent(pane, "codex", rollout, { args: ["--yolo"], cwd: home });
+    const r = await w.send(pane, "carry on", []);
+    expect(r).toMatchObject({ waking: true, queued: { body: "carry on" } });
+    // started in its pane on its thread: `codex resume --yolo <id>` in the folder it ran in
+    for (let i = 0; i < 50 && !backend.panes.get(pane)!.typed.length; i++) await Bun.sleep(20);
+    expect(backend.panes.get(pane)!.typed).toEqual([`cd '${home}' && 'codex' 'resume' '--yolo' '${id}'`]);
+    expect(w.queue[pane]!.map((q) => q.body)).toEqual(["carry on"]);
+    // its input box is up: the message goes out by itself
+    backend.panes.get(pane)!.agent = { name: "", kind: "codex", args: [], status: "idle" };
+    await w.refresh();
+    for (let i = 0; i < 50 && !backend.prompts.some((x) => x.text === "carry on"); i++) await Bun.sleep(50);
+    expect(backend.prompts.map((x) => x.text)).toContain("carry on");
+  });
+
+  test("a message to a pane nothing is known about is still refused", async () => {
+    const { backend, w, ws } = await setup();
+    await expect(w.send(ws.paneId, "hello", [])).rejects.toThrow(/no agent/);
+    await expect(w.wake(ws.paneId)).resolves.toBe(false);
+    expect(backend.panes.get(ws.paneId)!.typed).toEqual([]);
+  });
+
   test("an operation refreshes the machine it changed, not the others: a remote that does not answer does not hold a local split", async () => {
     const home = tmp("af-ws-changed-");
     const local = new FakeBackend();
