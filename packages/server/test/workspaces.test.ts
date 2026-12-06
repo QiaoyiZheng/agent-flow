@@ -501,6 +501,52 @@ describe("workspaces: remote machines", () => {
     expect(w.model.panes.filter((p) => p.machine === "ds03")).toEqual([]);
     w.stop();
   });
+
+  test("an operation refreshes the machine it changed, not the others: a remote that does not answer does not hold a local split", async () => {
+    const home = tmp("af-ws-changed-");
+    const local = new FakeBackend();
+    local.saved = [{ id: "p1", label: "ds03", target: "ds03", session: "default" }];
+    const remoteBackend = new FakeBackend();
+    // its snapshot stays open (an SSH machine that does not answer): its own poll waits, a local split — about to
+    // run something in the new pane — must not
+    let answer!: () => void;
+    const gate = new Promise<void>((r) => (answer = r));
+    const snapshot = remoteBackend.snapshot.bind(remoteBackend);
+    remoteBackend.snapshot = async () => (await gate, snapshot());
+    const w = new Workspaces({
+      home,
+      backend: local,
+      paneEnv: () => ({}),
+      remotePollMs: 0,
+      remote: (_spec, onChange) => {
+        const r = {
+          state: "offline" as "online" | "offline",
+          home: "/home/u",
+          async connect() {
+            r.state = "online";
+            onChange();
+          },
+          close() {},
+          async exec() {
+            return { code: 0, out: Buffer.from(""), err: "" };
+          },
+        };
+        return { remote: r, backend: () => remoteBackend };
+      },
+    });
+    await w.start(60_000);
+    const ws = await local.createWorkspace("proj", home);
+    await w.refresh();
+    const connecting = w.connect("ds03"); // waits for its snapshot, which the gate holds open
+    let remoteSettled = false;
+    void connecting.then(() => (remoteSettled = true));
+    const split = await w.split(ws.paneId, "right");
+    expect(remoteSettled).toBe(false); // the remote is still unanswered, and the split came back anyway
+    expect(w.model.panes.some((p) => p.id === split.paneId)).toBe(true);
+    answer();
+    await connecting;
+    w.stop();
+  });
 });
 
 describe("workspaces: adding and removing machines and workspaces", () => {

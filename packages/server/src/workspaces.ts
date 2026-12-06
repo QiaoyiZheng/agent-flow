@@ -174,6 +174,10 @@ export class Workspaces {
   private machines = new Map<string, Machine>();
   private listeners = new Set<() => void>();
   private refreshing?: Promise<void>;
+  /** Per machine: its refresh in flight, so the timer and an operation that changed it do not do it twice at once. */
+  private refreshingOne = new Map<string, Promise<void>>();
+  /** Machines a refresh was asked for while one was running: its snapshot predates the change, so one more follows. */
+  private refreshAgain = new Set<string>();
   private again = false;
   private timer?: ReturnType<typeof setInterval>;
   private debounce?: ReturnType<typeof setTimeout>;
@@ -535,7 +539,7 @@ export class Workspaces {
       try {
         do {
           this.again = false;
-          await Promise.all([...this.machines.values()].map((m) => this.refreshMachine(m)));
+          await Promise.all([...this.machines.values()].map((m) => this.refreshOne(m)));
           this.publish();
           void this.drainQueues();
         } while (this.again);
@@ -544,6 +548,28 @@ export class Workspaces {
       }
     })();
     return this.refreshing;
+  }
+
+  /**
+   * One machine's refresh (never two at once for the same machine: the poll timer and changed() both ask).
+   * `again`: what asked changed something the running pass may have read before the change — pass once more when
+   * it is done. Only changed() asks that: a routine poll joining a slow pass must not keep it going.
+   */
+  private refreshOne(m: Machine, again = false): Promise<void> {
+    const busy = this.refreshingOne.get(m.meta.id);
+    if (busy) {
+      if (again) this.refreshAgain.add(m.meta.id);
+      return busy;
+    }
+    const p = (async () => {
+      do {
+        this.refreshAgain.delete(m.meta.id);
+        await this.refreshMachine(m);
+        this.publish();
+      } while (this.refreshAgain.has(m.meta.id));
+    })().finally(() => this.refreshingOne.delete(m.meta.id));
+    this.refreshingOne.set(m.meta.id, p);
+    return p;
   }
 
   /**
@@ -854,11 +880,19 @@ export class Workspaces {
     return p;
   }
 
-  private changed(machine = "local") {
-    const m = this.machines.get(this.primaryOf(machine));
-    if (m) m.lastPoll = 0;
+  /**
+   * Something changed on `machine` (a pane split, a file shown): refresh that machine now, not the others — a remote
+   * machine that does not answer holds its refresh for 10 s, and the caller is about to use the new pane.
+   */
+  private async changed(machine = "local") {
+    const m = this.machines.get(this.primaryOf(machine)) ?? this.machines.get("local");
+    if (!m) return;
+    m.lastPoll = 0;
     this.lastJson = "";
-    return this.refresh();
+    // this machine only: the others (a remote that does not answer holds its own pass for 10 s) are not the caller's
+    await this.refreshOne(m, true).catch(() => {});
+    this.publish();
+    void this.drainQueues();
   }
 
   // -------------------------------------------------------------------------------------------
