@@ -504,7 +504,8 @@ export class Daemon {
       case "snapshot":
         return this.snapshot();
       case "workspace.create": {
-        const id = `w${(this.nextWorkspace++).toString(36)}`;
+        // "w_": never an id of Herdr's (both can be shown side by side: the server's dual-backend.ts)
+        const id = `w_${(this.nextWorkspace++).toString(36)}`;
         const ws: Workspace = { id, label: String(a.label || "workspace"), number: this.workspaces.size + 1, nextTab: 1, nextPane: 1 };
         this.workspaces.set(id, ws);
         const made = this.newTab(ws, String(a.cwd || homedir()), "1", a.env ?? {});

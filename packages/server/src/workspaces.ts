@@ -31,7 +31,7 @@ export interface WorkspacesOptions {
   /** Env for panes agent-flow creates on this machine, so `af` works inside them. */
   paneEnv: () => Record<string, string>;
   /** Builds the connection and Herdr backend for a saved remote machine. */
-  remote?: (spec: { key: string; label: string; target: string; session: string }, onChange: () => void) => { remote: RemoteLike; backend: () => TerminalBackend };
+  remote?: (spec: { key: string; label: string; target: string; session: string; backend?: "afd" | "herdr" }, onChange: () => void) => { remote: RemoteLike; backend: () => TerminalBackend };
   /** How often Herdr's saved machine list is re-read (it can change in the Herdr TUI too). */
   machinesPollMs?: number;
   /** Tell the user about connection trouble. */
@@ -382,7 +382,7 @@ export class Workspaces {
       const m = this.newMachine({ id: key, label: s.label, target: s.target, local: false, state: "offline", session: s.session });
       m.profileId = s.id;
       if (this.opts.remote) {
-        const r = this.opts.remote({ key, label: s.label, target: s.target, session: s.session }, () => this.remoteChanged(key));
+        const r = this.opts.remote({ key, label: s.label, target: s.target, session: s.session, backend: s.backend }, () => this.remoteChanged(key));
         m.remote = r.remote;
         m.makeBackend = r.backend;
       } else m.meta.error = "remote machines are not enabled";

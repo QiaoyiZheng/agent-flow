@@ -6,6 +6,8 @@ import { Daemon } from "../../afd/src/daemon.ts";
 import { listenOn } from "../../afd/src/main.ts";
 import { Afd, agentOf, screenStatus } from "../src/afd-backend.ts";
 import { claudeHookState } from "../src/hooks.ts";
+import { DualBackend } from "../src/dual-backend.ts";
+import { FakeBackend } from "./fake.ts";
 
 const dirs: string[] = [];
 const stops: (() => void)[] = [];
@@ -153,5 +155,44 @@ describe("an agent in a pane of afd", () => {
     expect(events).toBeGreaterThan(0);
     off();
     expect(await afd.savedMachines()).toEqual([]);
+  }, 60_000);
+});
+
+describe("afd next to the Herdr used before it", () => {
+  test("both are shown as one machine; new workspaces go to afd; each pane is driven by its own backend", async () => {
+    const { afd, cwd } = await setup();
+    const old = new FakeBackend();
+    const was = await old.createWorkspace("old-proj", cwd);
+    await old.startAgent("lead", "claude", was.paneId, []);
+    const dual = new DualBackend(afd, old);
+    const ws = await dual.createWorkspace("new-proj", cwd);
+    expect(ws.paneId).toStartWith("w_");
+    const s = await dual.snapshot();
+    expect(s.workspaces.map((w) => [w.label, w.number])).toEqual([["old-proj", 1], ["new-proj", 2]]);
+    expect(s.panes.map((p) => p.id).sort()).toEqual([was.paneId, ws.paneId].sort());
+    expect(Object.keys(s.layoutSigs).sort()).toEqual([was.tabId, ws.tabId].sort());
+    // by id, and by an agent's name
+    await dual.prompt("lead", "hello old");
+    expect(old.prompts).toEqual([{ name: "lead", text: "hello old" }]);
+    const tab = await dual.createTab(was.workspaceId, cwd, "more", {});
+    expect(old.tabs.has(tab.tabId)).toBe(true);
+    await dual.runInPane(ws.paneId, "echo on-afd");
+    expect(await until(async () => (await dual.readScreen(ws.paneId)).includes("\non-afd"))).toBe(true);
+    expect((await dual.exportLayout(ws.tabId)).root).toEqual({ type: "pane", paneId: ws.paneId });
+    expect((await dual.listAgents()).map((a) => a.name)).toEqual(["lead"]);
+    await dual.closePane(was.paneId);
+    expect((await dual.snapshot()).panes.some((p) => p.id === was.paneId)).toBe(false);
+
+    // the old one never answered: afd alone. Seen once and then failing: an error, not "no panes"
+    const gone = new FakeBackend();
+    gone.snapshot = async () => {
+      throw new Error("no Herdr");
+    };
+    const alone = new DualBackend(afd, gone);
+    expect((await alone.snapshot()).workspaces.map((w) => w.label)).toEqual(["new-proj"]);
+    old.snapshot = async () => {
+      throw new Error("Herdr hangs");
+    };
+    expect(dual.snapshot()).rejects.toThrow("Herdr hangs");
   }, 60_000);
 });

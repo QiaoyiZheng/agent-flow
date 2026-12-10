@@ -7,6 +7,7 @@ import { connect } from "node:net";
 import { loadConfig, writeClaudeSettings } from "./agents.ts";
 import { Herdr, type TerminalBackend } from "./herdr.ts";
 import { Afd } from "./afd-backend.ts";
+import { DualBackend } from "./dual-backend.ts";
 import { Teams } from "./teams.ts";
 import { makeTranscriptAccess } from "./access.ts";
 import { serve } from "./api.ts";
@@ -119,7 +120,9 @@ export async function main(argv: string[]) {
 
   // the terminal backend: afd (agent-flow's own daemon; AF_BACKEND=afd or "backend": "afd" in config.json), else Herdr
   const useAfd = backendChoice(home) === "afd";
-  const backend: TerminalBackend = useAfd ? localAfd(home) : new Herdr();
+  // with afd, the Herdr server used before it is shown next to it while it runs (dual-backend.ts)
+  const herdr = new Herdr();
+  const backend: TerminalBackend = useAfd ? new DualBackend(localAfd(home), herdr) : herdr;
   await backend.listAgents().catch((e) => {
     console.error(useAfd ? `${(e as Error).message}\nThe terminal daemon (afd) did not start; see ${join(home, "afd", "afd.log")}.` : `${(e as Error).message}\nStart Herdr first (run \`herdr\` in a terminal).`);
     process.exit(1);
@@ -135,12 +138,13 @@ export async function main(argv: string[]) {
     paneEnv: () => ({ AF_SOCK: sock, PATH: `${binDir}:${process.env.PATH ?? ""}` }),
     remote: (spec, onChange) => {
       // with afd here, afd there too (put there by agent-flow); with Herdr here, that machine's Herdr
-      if (useAfd) {
+      // (a machine from Herdr's own list keeps its Herdr; one added under afd gets afd)
+      if (useAfd && spec.backend !== "herdr") {
         const remote = new RemoteMachine(spec, join(home, "ssh"), onChange, afdDeploy(home));
         return { remote, backend: () => new Afd(remote.sock) };
       }
       const remote = new RemoteMachine(spec, join(home, "ssh"), onChange);
-      return { remote, backend: () => new Herdr(backend instanceof Herdr ? backend.bin : undefined, remote.sock, (p, mode, cols, rows) => remote.terminalArgv(p, mode, cols, rows)) };
+      return { remote, backend: () => new Herdr(herdr.bin, remote.sock, (p, mode, cols, rows) => remote.terminalArgv(p, mode, cols, rows)) };
     },
   });
   await w.start();

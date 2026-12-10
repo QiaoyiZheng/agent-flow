@@ -65,10 +65,10 @@ describe("a pane is a shell on a terminal", () => {
     const { call, d } = start();
     const cwd = tmp();
     const ws = await call("workspace.create", { label: "proj", cwd, env: { AF_TEST_VAR: "hello-env" } });
-    expect(ws).toMatchObject({ workspaceId: "w1", tabId: "w1:t1", paneId: "w1:p1" });
+    expect(ws).toMatchObject({ workspaceId: "w_1", tabId: "w_1:t1", paneId: "w_1:p1" });
     const read = async (source = "visible") => (await call("pane.read", { pane: ws.paneId, source, lines: 50 })).text as string;
     await call("pane.run", { pane: ws.paneId, command: "echo $AF_TEST_VAR-$AF_PANE_ID-$TERM_PROGRAM; stty size" });
-    expect(await until(async () => /hello-env-w1:p1-agent-flow\n40 120/.test(await read()))).toBe(true);
+    expect(await until(async () => /hello-env-w_1:p1-agent-flow\n40 120/.test(await read()))).toBe(true);
     // a long command goes through a file the shell reads in place
     await call("pane.run", { pane: ws.paneId, command: `echo ${"x".repeat(900)} | wc -c` });
     expect(await until(async () => /\b901\b/.test(await read()))).toBe(true);
@@ -102,7 +102,7 @@ describe("a pane is a shell on a terminal", () => {
     const c = await call("pane.split", { pane: b.paneId, direction: "down", ratio: 0.3 });
     await call("layout.ratio", { tab: ws.tabId, path: [], ratio: 0.6 });
     let s = await call("snapshot");
-    expect(s.tabs[0].root).toEqual({ type: "split", direction: "right", ratio: 0.6, first: { type: "pane", paneId: "w1:p1" }, second: { type: "split", direction: "down", ratio: 0.3, first: { type: "pane", paneId: b.paneId }, second: { type: "pane", paneId: c.paneId } } });
+    expect(s.tabs[0].root).toEqual({ type: "split", direction: "right", ratio: 0.6, first: { type: "pane", paneId: "w_1:p1" }, second: { type: "split", direction: "down", ratio: 0.3, first: { type: "pane", paneId: b.paneId }, second: { type: "pane", paneId: c.paneId } } });
     const tab = await call("tab.create", { workspace: ws.workspaceId, cwd: tmp(), label: "notes" });
     await call("tab.rename", { tab: tab.tabId, label: "notes 2" });
     await call("workspace.rename", { workspace: ws.workspaceId, label: "renamed" });
@@ -116,12 +116,12 @@ describe("a pane is a shell on a terminal", () => {
     await call("pane.run", { pane: c.paneId, command: "exit" });
     expect(await until(async () => (await call("snapshot")).panes.length === 2)).toBe(true);
     s = await call("snapshot");
-    expect(s.tabs[0].root).toEqual({ type: "pane", paneId: "w1:p1" });
+    expect(s.tabs[0].root).toEqual({ type: "pane", paneId: "w_1:p1" });
     expect(pushed.some((m) => m.ev === "changed")).toBe(true);
     await call("tab.close", { tab: tab.tabId });
     await call("workspace.close", { workspace: ws.workspaceId });
     expect(await call("snapshot")).toEqual({ workspaces: [], tabs: [], panes: [] });
-    expect(call("pane.read", { pane: "w1:p1" })).rejects.toThrow("pane_not_found");
+    expect(call("pane.read", { pane: "w_1:p1" })).rejects.toThrow("pane_not_found");
   }, 30_000);
 });
 
@@ -181,7 +181,7 @@ describe("after the daemon restarts", () => {
     expect(text).toContain("before-the-restart");
     expect(text).toContain("restored after a restart");
     // ids go on from where they were
-    expect((await b.call("pane.split", { pane: ws.paneId, direction: "right" })).paneId).toBe("w1:p3");
+    expect((await b.call("pane.split", { pane: ws.paneId, direction: "right" })).paneId).toBe("w_1:p3");
     await b.call("pane.run", { pane: ws.paneId, command: "pwd" });
     expect(await until(async () => (await b.call("pane.read", { pane: ws.paneId })).text.includes(`\n${cwd}`))).toBe(true);
   }, 30_000);

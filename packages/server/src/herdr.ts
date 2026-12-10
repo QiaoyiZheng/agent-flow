@@ -156,6 +156,8 @@ export interface SavedMachine {
   label: string;
   target: string;
   session: string;
+  /** Which terminal backend runs there (absent: the same kind as this machine's). */
+  backend?: "afd" | "herdr";
 }
 
 export interface HerdrSnapshot {
