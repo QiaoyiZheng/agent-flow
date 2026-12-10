@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { onReconnect, onTerm, send } from "./store";
 import { type Theme, useTheme } from "./theme";
 
@@ -113,6 +114,13 @@ export function Terminal({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
+    // drawn on the GPU where the browser can (much faster on a full screen of output); the DOM renderer otherwise,
+    // and again if the browser takes the GPU context away
+    try {
+      const gl = new WebglAddon();
+      gl.onContextLoss(() => gl.dispose());
+      term.loadAddon(gl);
+    } catch {}
     fit.fit();
 
     let raw = false;
