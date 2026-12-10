@@ -34,6 +34,18 @@ export class Deliveries {
     return () => this.listeners.delete(fn);
   }
 
+  /** Sessions moved to other panes (migrate.ts): their documents go with them. */
+  move(panes: Record<string, string>, workspaces: Record<string, string>) {
+    let n = 0;
+    for (const d of this.list)
+      if (d.pane && panes[d.pane]) {
+        d.pane = panes[d.pane];
+        if (d.workspace && workspaces[d.workspace]) d.workspace = workspaces[d.workspace];
+        n++;
+      }
+    if (n) this.changed();
+  }
+
   /** Machine `from` is another route to the Herdr of `to`: the documents keep their panes under `to`. */
   remap(from: string, to: string) {
     const pre = `${from}~`; // MACHINE_SEP

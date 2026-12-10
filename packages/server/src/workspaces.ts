@@ -278,6 +278,38 @@ export class Workspaces {
     return { backend: m.backend, remote: m.remote };
   }
 
+  private moveListeners = new Set<(panes: Record<string, string>, tabs: Record<string, string>, workspaces: Record<string, string>) => void>();
+  /** Called when sessions were moved to other panes (migrate.ts): old id -> new id. */
+  onMove(fn: (panes: Record<string, string>, tabs: Record<string, string>, workspaces: Record<string, string>) => void) {
+    this.moveListeners.add(fn);
+    return () => this.moveListeners.delete(fn);
+  }
+
+  /**
+   * A session now lives in pane `to` (it was in `from`, which is about to close): what is kept by pane goes with it
+   * (its session, its queued messages, its sleep record), and who else keeps things by pane is told.
+   */
+  movePanes(panes: Record<string, string>, tabs: Record<string, string> = {}, workspaces: Record<string, string> = {}) {
+    for (const [from, to] of Object.entries(panes)) {
+      for (const rec of [this.sessions, this.queue, this.last] as Record<string, unknown>[])
+        if (rec[from] !== undefined) {
+          rec[to] = rec[from];
+          delete rec[from];
+        }
+      if (this.asleep[from]) {
+        this.asleep[to] ??= { ...this.asleep[from]!, pane: to };
+        delete this.asleep[from];
+      }
+      delete this.known[from];
+    }
+    this.saveAsleep();
+    writeFileSync(this.knownFile, JSON.stringify(this.known, null, 2));
+    writeFileSync(this.lastFile, JSON.stringify(this.last, null, 2));
+    writeFileSync(join(this.opts.home, "sessions.json"), JSON.stringify(this.sessions, null, 2));
+    this.saveQueue();
+    for (const l of this.moveListeners) l(panes, tabs, workspaces);
+  }
+
   /** Called when the ids of machine `from` become those of machine `to` (another route to the same Herdr). */
   onRemap(fn: (from: string, to: string) => void) {
     this.remapListeners.add(fn);
@@ -945,12 +977,12 @@ export class Workspaces {
     await this.changed(r.m.meta.id);
   }
 
-  async newTab(workspaceId: string, cwd?: string) {
+  async newTab(workspaceId: string, cwd?: string, opts: { label?: string; env?: Record<string, string> } = {}) {
     const ws = this.model.workspaces.find((w) => w.id === workspaceId);
     if (!ws) throw new AfError("unknown_workspace", `no Herdr workspace ${workspaceId}`, 404);
     const r = this.route(workspaceId);
     const anyPane = this.model.panes.find((p) => p.workspaceId === workspaceId);
-    const res = await r.backend.createTab(r.raw, cwd ?? anyPane?.cwd ?? (r.local ? (process.env.HOME ?? "/") : (r.remote?.home ?? "/")), "shell", r.local ? this.opts.paneEnv() : {});
+    const res = await r.backend.createTab(r.raw, cwd ?? anyPane?.cwd ?? (r.local ? (process.env.HOME ?? "/") : (r.remote?.home ?? "/")), opts.label ?? "shell", opts.env ?? (r.local ? this.opts.paneEnv() : {}));
     await this.changed(r.m.meta.id);
     return { paneId: r.prefix(res.paneId), tabId: r.prefix(res.tabId) };
   }

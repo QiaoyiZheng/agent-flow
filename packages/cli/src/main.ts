@@ -161,6 +161,8 @@ Panes (everyone; Herdr owns the layout, the web UI shows it):
   af deliver <file>... [--title T] [--note N]    hand a finished document to the user (open buttons under your reply)
   af split [PANE] [--down] [--agent K]           split a pane (default yours): a shell, or an agent
   af close <pane>
+  af migrate [WORKSPACE] [--dry] [--no-wake]     move sessions from Herdr to afd, agent-flow's own terminals: idle ones are
+                                                 stopped and resumed there, exited ones are shown there, working ones stay
   af archive <member|pane>                       put an idle agent away: its process stops, its tab closes, its conversation is kept
   af archived [--json]                           the archived agents
   af restore <id|member>                         bring one back in a new tab, on its conversation (work given to an
@@ -491,6 +493,16 @@ async function main() {
       if (!pos[0]) die("usage: af close <pane>");
       await call("POST", "/pane/close", { pane: pos[0] });
       return console.log(`closed ${pos[0]}`);
+    }
+    case "migrate": {
+      // sessions in Herdr move to afd (the server must run with the afd backend)
+      const dry = !!flags.dry;
+      const r = await call(dry ? "GET" : "POST", "/migrate", { workspace: pos[0] ?? "", ...(flags["no-wake"] ? { wake: false } : {}) });
+      return out(flags, r, () =>
+        (r.workspaces as { label: string; to?: string; closed?: boolean; sessions: { label: string; agent: string; action: string; why?: string; to?: string }[] }[])
+          .map((w) => `${w.label}${w.to ? ` -> ${w.to}` : ""}${w.closed ? " (its Herdr workspace closed)" : ""}\n${w.sessions.map((s) => `  ${s.action.padEnd(8)} ${s.label} (${s.agent})${s.to ? ` -> ${s.to}` : ""}${s.why ? `: ${s.why}` : ""}`).join("\n") || "  nothing to move"}`)
+          .join("\n") || "no Herdr workspace with sessions",
+      );
     }
     case "archive": {
       if (!pos[0]) die("usage: af archive <member|pane>");

@@ -189,7 +189,7 @@ export class Archive {
   }
 
   /** An agent that exited by itself (its pane is a shell): what agent-flow remembered of it while it ran. */
-  private fromExited(pane: string, paneCwd: string): SleepRecord {
+  fromExited(pane: string, paneCwd: string): SleepRecord {
     const last = this.w.lastAgent(pane);
     if (!last) throw new AfError("no_agent", "no agent in this pane: close it instead");
     const kind = AGENT_KINDS.find((k) => k === last.agent);

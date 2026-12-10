@@ -179,6 +179,16 @@ export class Channels {
   }
 
   /** Machine `from` turned out to be another route to machine `to`: the channels keep their panes under `to`. */
+  /** Sessions moved to other panes (migrate.ts). */
+  move(panes: Record<string, string>) {
+    let n = 0;
+    for (const c of this.peers) {
+      if (panes[c.a]) (c.a = panes[c.a]!), n++;
+      if (panes[c.b]) (c.b = panes[c.b]!), n++;
+    }
+    if (n) this.save();
+  }
+
   remap(from: string, to: string) {
     const pre = `${from}~`;
     const move = (id: string) => (id.startsWith(pre) ? `${to}~${id.slice(pre.length)}` : id);

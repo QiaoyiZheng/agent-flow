@@ -158,6 +158,14 @@ export class Teams {
     this.clock = opts.clock ?? (() => Date.now());
     mkdirSync(join(opts.home, "teams"), { recursive: true });
     opts.w.onRemap((from, to) => this.remapMachine(from, to));
+    opts.w.onMove((panes, tabs, workspaces) => {
+      for (const t of this.teams.values()) {
+        const m = t.state.meta;
+        if (!m) continue;
+        const uses = (m.manager.pane && panes[m.manager.pane]) || workspaces[m.workspace] || Object.values(m.workspaces ?? {}).some((x) => workspaces[x]) || Object.values(t.state.members).some((x) => x.paneId && panes[x.paneId]);
+        if (uses) this.emit(t, { type: "team.moved", at: this.now(), panes, tabs, workspaces });
+      }
+    });
   }
 
   // -------------------------------------------------------------------------------------------
@@ -519,6 +527,14 @@ export class Teams {
   /** The machine a member (or a team's manager) is on. Throws when a remote one is not connected. */
   host(machine: string | undefined): Host {
     return hostOf(this.opts.w, machine ?? "local", { backend: this.opts.backend, afHome: this.opts.home, binDir: this.opts.binDir });
+  }
+
+  /** The environment a new pane for the session in `pane` needs: a team member's says who it is. */
+  async envForPane(pane: string): Promise<Record<string, string> | undefined> {
+    for (const t of this.teams.values())
+      for (const m of Object.values(t.state.members))
+        if (m.paneId === pane && !m.team) return this.env(t, this.host(m.machine), m.protocol === "none" ? undefined : m.name);
+    return undefined;
   }
 
   private remotePath = new Map<string, string>();

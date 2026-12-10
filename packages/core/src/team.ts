@@ -200,6 +200,8 @@ export type TeamEvent = (
   | E<"member.placed", { name: string; paneId: string; tabId: string }>
   /** Machine `from` turned out to be another route to the Herdr of machine `to`: its ids are `to`'s. */
   | E<"team.remapped", { from: string; to: string }>
+  /** Sessions were moved to other panes (from Herdr to afd: the server's migrate.ts): old id -> new id. */
+  | E<"team.moved", { panes: Record<string, string>; tabs: Record<string, string>; workspaces: Record<string, string> }>
   /** The user disconnected a member from its manager: it goes on as an independent session; the team lets it be. */
   | E<"member.detached", { name: string }>
   | E<"member.status", { name: string; status: AgentStatus }>
@@ -265,6 +267,19 @@ export function applyTeam(s: TeamState, ev: TeamEvent): TeamState {
     case "member.detached": {
       const m = s.members[ev.name];
       if (m) Object.assign(m, { detached: ev.at, status: "exited" });
+      break;
+    }
+    case "team.moved": {
+      for (const m of Object.values(s.members)) {
+        if (m.paneId && ev.panes[m.paneId]) m.paneId = ev.panes[m.paneId];
+        if (m.tabId && ev.tabs[m.tabId]) m.tabId = ev.tabs[m.tabId];
+      }
+      const meta = s.meta;
+      if (meta) {
+        if (meta.manager.pane && ev.panes[meta.manager.pane]) meta.manager.pane = ev.panes[meta.manager.pane];
+        if (ev.workspaces[meta.workspace]) meta.workspace = ev.workspaces[meta.workspace]!;
+        for (const [k, v] of Object.entries(meta.workspaces ?? {})) if (ev.workspaces[v]) meta.workspaces![k] = ev.workspaces[v]!;
+      }
       break;
     }
     case "team.remapped": {
