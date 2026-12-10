@@ -70,6 +70,8 @@ export function listenOn(daemon: Daemon, sock: string) {
 
 export async function main() {
   if (process.argv.includes("--version")) return console.log(String(AFD_VERSION));
+  // is a daemon listening on --sock? ("ok" or "down": for a machine without nc)
+  if (process.argv.includes("--ping")) return console.log((await alive(arg("--sock") ?? "")) ? "ok" : "down");
   const dir = arg("--dir") ?? join(process.env.AF_HOME ?? join(homedir(), ".agent-flow"), "afd");
   const sock = arg("--sock") ?? join(dir, "afd.sock");
   mkdirSync(dirname(sock), { recursive: true, mode: 0o700 });

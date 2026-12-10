@@ -28,6 +28,17 @@ export interface RemoteSpec {
 
 export type RemoteState = HMachine["state"];
 
+/**
+ * afd on a remote machine: agent-flow puts its own terminal daemon there (one file under ~/.agent-flow/bin), starts
+ * it when it does not run, and reaches its socket through the SSH connection. `binary` gives the file for that
+ * machine's system (built on this Mac); `version` is what `afd --version` must print there (else it is replaced:
+ * the running daemon is stopped, its terminals with it, so a new version goes out only with a new wire).
+ */
+export interface AfdDeploy {
+  version: string;
+  binary(os: string, arch: string): Promise<string>;
+}
+
 /** Quote for a POSIX shell. */
 export const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -61,6 +72,8 @@ export class RemoteMachine {
     readonly spec: RemoteSpec,
     dir: string,
     private onChange: () => void,
+    /** Reach afd there (deployed by agent-flow) instead of a Herdr server. */
+    private afd?: AfdDeploy,
   ) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.ctl = join(dir, `${spec.key}.ctl`);
@@ -141,6 +154,8 @@ export class RemoteMachine {
         if (p.exitCode !== 0 || !this.masterAlive()) throw new Error(explainSsh(err, this.spec.target));
       }
 
+      if (this.afd) return await this.connectAfd(this.afd);
+
       // where is Herdr on the remote side?
       const sockRel = this.spec.session && this.spec.session !== "default" ? `.config/herdr/sessions/${this.spec.session}/herdr.sock` : ".config/herdr/herdr.sock";
       if (!this.home || !this.bin) {
@@ -173,6 +188,43 @@ export class RemoteMachine {
       this.scheduleRetry();
       throw e;
     }
+  }
+
+  /** afd there: put (or replace) its file, start it when it does not answer, forward its socket. */
+  private async connectAfd(afd: AfdDeploy) {
+    const probe = await this.exec(`echo "$HOME"; uname -s; uname -m; "$HOME/.agent-flow/bin/afd" --version 2>/dev/null || echo none`);
+    const [home, os, arch, has] = probe.out.toString().trim().split("\n");
+    if (!home || !os || !arch) throw new Error(`could not look at the remote machine: ${probe.err || "no answer"}`);
+    this.home = home;
+    this.bin = `${home}/.agent-flow/bin/afd`;
+    const dir = `${home}/.agent-flow/afd`;
+    const remoteSock = `${dir}/afd.sock`;
+    if (has !== afd.version) {
+      const file = await afd.binary(os.toLowerCase(), arch);
+      const bytes = new Uint8Array(await Bun.file(file).arrayBuffer());
+      // the old one first (its file cannot be replaced while it runs on some systems), then the new file in one move
+      const put = await this.exec(`mkdir -p ${sq(`${home}/.agent-flow/bin`)} ${sq(dir)} && { [ -f ${sq(`${dir}/afd.json`)} ] && kill "$(sed -n 's/.*"pid":\\([0-9]*\\).*/\\1/p' ${sq(`${dir}/afd.json`)})" 2>/dev/null; true; } && cat > ${sq(`${this.bin}.new`)} && chmod 755 ${sq(`${this.bin}.new`)} && mv -f ${sq(`${this.bin}.new`)} ${sq(this.bin)} && ${sq(this.bin)} --version`, { stdin: bytes, timeoutMs: 600_000 });
+      if (put.out.toString().trim().split("\n").at(-1) !== afd.version) throw new Error(`agent-flow's terminal daemon does not run on ${this.spec.label} (${os} ${arch}): ${put.err.split("\n").at(-1) || put.out.toString().trim().split("\n").at(-1) || "no answer"}`);
+    }
+    // running? its socket answers a ping (nc is not everywhere: afd itself is asked)
+    const up = async () => (await this.exec(`${sq(this.bin!)} --ping --sock ${sq(remoteSock)}`)).out.toString().trim() === "ok";
+    if (!(await up())) {
+      // detached from this SSH session: it outlives the connection, and agent-flow's server
+      await this.exec(`cd ${sq(home)} && (nohup setsid ${sq(this.bin)} --dir ${sq(dir)} --sock ${sq(remoteSock)} >> ${sq(`${dir}/afd.log`)} 2>&1 < /dev/null &) ; sleep 1`);
+      let ok = false;
+      for (let i = 0; i < 20 && !(ok = await up()); i++) await Bun.sleep(300);
+      if (!ok) throw new Error(`agent-flow's terminal daemon did not start on ${this.spec.label}: ${(await this.exec(`tail -n 3 ${sq(`${dir}/afd.log`)}`)).out.toString().trim() || "no log"}`);
+    }
+    if (!(await socketAlive(this.sock))) {
+      rmSync(this.sock, { force: true });
+      const spec = `${this.sock}:${remoteSock}`;
+      Bun.spawnSync([...this.sshBase(["-O", "cancel", "-L", spec]), this.spec.target], { stdout: "ignore", stderr: "ignore" });
+      const fwd = Bun.spawnSync([...this.sshBase(["-O", "forward", "-o", "StreamLocalBindUnlink=yes", "-L", spec]), this.spec.target], { stdout: "pipe", stderr: "pipe" });
+      for (let i = 0; i < 50 && !(await socketAlive(this.sock)); i++) await Bun.sleep(100);
+      if (!(await socketAlive(this.sock))) throw new Error(`could not forward the terminal daemon's socket: ${fwd.stderr.toString().trim() || "no answer"}`);
+    }
+    this.failures = 0;
+    this.set("online");
   }
 
   /** Something failed while using the connection: check it now, and reconnect if it is broken. */

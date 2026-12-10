@@ -11,7 +11,8 @@ import { Teams } from "./teams.ts";
 import { makeTranscriptAccess } from "./access.ts";
 import { serve } from "./api.ts";
 import { Workspaces } from "./workspaces.ts";
-import { RemoteMachine } from "./remote.ts";
+import { type AfdDeploy, RemoteMachine } from "./remote.ts";
+import { AFD_VERSION } from "../../afd/src/daemon.ts";
 import { Notices } from "./notices.ts";
 import { PlaybookLibrary } from "./playbooks.ts";
 import { deliverSkillText, handoffSkillText, installSkills, skillText, withMark } from "./skills.ts";
@@ -42,6 +43,39 @@ export function localAfd(home: string) {
     p.unref();
   };
   return new Afd(sock, { start, machinesFile: join(home, "afd-machines.json") });
+}
+
+/**
+ * afd for another machine: one file built here for that machine's system (bun build --compile), kept under
+ * <home>/afd-builds by version.
+ */
+export function afdDeploy(home: string): AfdDeploy {
+  const building = new Map<string, Promise<string>>();
+  return {
+    version: String(AFD_VERSION),
+    binary(os, arch) {
+      const cpu = /^(x86_64|amd64)$/i.test(arch) ? "x64" : /^(aarch64|arm64)$/i.test(arch) ? "arm64" : undefined;
+      const sys = os === "linux" || os === "darwin" ? os : undefined;
+      if (!cpu || !sys) return Promise.reject(new Error(`agent-flow's terminal daemon is not built for ${os} ${arch}`));
+      const target = `bun-${sys}-${cpu}`;
+      const out = join(home, "afd-builds", `afd-${AFD_VERSION}-${sys}-${cpu}`);
+      let job = building.get(target);
+      if (!job) {
+        job = (async () => {
+          if (existsSync(out)) return out;
+          mkdirSync(join(home, "afd-builds"), { recursive: true });
+          const p = Bun.spawn([process.execPath, "build", "--compile", `--target=${target}`, join(repoRoot, "packages/afd/src/main.ts"), "--outfile", `${out}.tmp`], { stdout: "pipe", stderr: "pipe", env: { ...process.env, BUN_BE_BUN: "1" } });
+          const err = await new Response(p.stderr).text();
+          if ((await p.exited) !== 0 || !existsSync(`${out}.tmp`)) throw new Error(`could not build the terminal daemon for ${sys} ${cpu}: ${err.trim().split("\n").at(-1)}`);
+          Bun.spawnSync(["mv", "-f", `${out}.tmp`, out]);
+          return out;
+        })();
+        building.set(target, job);
+        job.catch(() => building.delete(target));
+      }
+      return job;
+    },
+  };
 }
 
 /** Write ~/.agent-flow/bin/af so agents (and the user) can call the CLI. */
@@ -100,6 +134,11 @@ export async function main(argv: string[]) {
     notify: (level, source, text, detail) => notices.add(level, source, text, detail),
     paneEnv: () => ({ AF_SOCK: sock, PATH: `${binDir}:${process.env.PATH ?? ""}` }),
     remote: (spec, onChange) => {
+      // with afd here, afd there too (put there by agent-flow); with Herdr here, that machine's Herdr
+      if (useAfd) {
+        const remote = new RemoteMachine(spec, join(home, "ssh"), onChange, afdDeploy(home));
+        return { remote, backend: () => new Afd(remote.sock) };
+      }
       const remote = new RemoteMachine(spec, join(home, "ssh"), onChange);
       return { remote, backend: () => new Herdr(backend instanceof Herdr ? backend.bin : undefined, remote.sock, (p, mode, cols, rows) => remote.terminalArgv(p, mode, cols, rows)) };
     },
