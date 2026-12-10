@@ -60,6 +60,8 @@
 // several; its last numbered option is a text field ("Enter a custom value" until something is typed: the answer
 // is typed while it is highlighted, then Enter), a multi-select ticks with Enter ("[x]") and ends with "Done".
 
+import { AGENT_KINDS } from "@af/core";
+
 export interface MenuOption {
   index: number;
   number?: number;
@@ -136,7 +138,8 @@ const rule = (l?: string) => !!l && SEPARATOR.test(l);
 /** claude's input box shows the session's name in its top edge: "────────── Agent-flow ticket T198 ─". */
 const NAMED_RULE = /^\s*(?:─{8,} \S.*? ─+|─+ \S.*? ─{8,})\s*$/;
 const boxTop = (l?: string) => rule(l) || (!!l && NAMED_RULE.test(l));
-const AGENTS = new Set(["claude", "codex", "omp", "gemini"]);
+/** The agents whose screens are read here: the kinds agent-flow drives. */
+const AGENTS = { has: (agent: string) => (AGENT_KINDS as readonly string[]).includes(agent) };
 
 /** The screen's lines, without trailing spaces and without the blank rows below the last text. */
 function screenLines(screen: string) {

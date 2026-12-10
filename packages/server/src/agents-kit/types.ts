@@ -7,6 +7,7 @@ import type { AgentKind, ChatOp, ChatSource, CommandItem } from "@af/core";
 import type { ForkPlan } from "../fork.ts";
 import type { CodexFork } from "../transcripts/codex-fork.ts";
 import type { TranscriptFS } from "../transcripts/files.ts";
+import type { Locate } from "../transcripts/resolve.ts";
 import type { ParseCtx } from "../transcripts/parse/common.ts";
 
 /** The protocol an agent is started with: a team member (mode 2) or a router. */
@@ -107,6 +108,11 @@ export interface AgentAdapter {
   // ---- its conversation
   /** Under a home folder, where it keeps its conversations (".claude/"): tells whose file a path is. */
   homeMarker: string;
+  /**
+   * Find the conversation a pane of this agent shows: from its running process, what agent-flow or the backend was
+   * told, and guesses (its folder, its title, its screen). Absent: what the backend reports for it (a transcript path).
+   */
+  locate?: Locate;
   /** Whether a file is a conversation of its own that can be shown (default: it exists). */
   validTranscript?(fs: TranscriptFS, path: string): Promise<boolean>;
   /** sessionOf needs the head of the transcript file (its id is written there, not in the file's name). */

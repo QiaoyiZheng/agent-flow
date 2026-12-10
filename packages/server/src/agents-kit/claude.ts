@@ -3,6 +3,7 @@ import { ESC_ESC, fromBottom } from "./screen.ts";
 import { parseClaude } from "../transcripts/parse/claude.ts";
 import { BUILTIN, claudeSkills, transcriptHead, withBuiltins } from "../commands.ts";
 import { forkByCopy } from "../fork.ts";
+import { locateClaude } from "../transcripts/resolve.ts";
 import type { AgentAdapter } from "./types.ts";
 
 export const claude: AgentAdapter = {
@@ -43,6 +44,7 @@ export const claude: AgentAdapter = {
   hookArgs: (config) => (config.claudeSettings ? ["--settings", config.claudeSettings] : []),
 
   homeMarker: ".claude/",
+  locate: locateClaude,
   menuFromTranscript: true,
   parse: parseClaude,
   fork: ({ fs, source, before, newId }) => forkByCopy(fs, source, before, newId, { name: (id) => `${id}.jsonl`, resume: (id) => ["--resume", id] }),

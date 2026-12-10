@@ -5,7 +5,7 @@ import { ESC_ESC, UUID, fromBottom } from "./screen.ts";
 import { parseCodex } from "../transcripts/parse/codex.ts";
 import { BUILTIN, codexSkills, transcriptHead, withBuiltins } from "../commands.ts";
 import { codexForkPlan } from "../fork.ts";
-import { codexHead } from "../transcripts/resolve.ts";
+import { codexHead, locateCodex } from "../transcripts/resolve.ts";
 import type { AgentAdapter, Role } from "./types.ts";
 
 const TOML_LITERAL_FENCE = "'".repeat(3);
@@ -70,6 +70,7 @@ export const codex: AgentAdapter = {
   // is pressed only while that line is on screen.
   steerNow: { waiting: /Messages to be submitted after next tool call/i, keys: ["esc"] },
   homeMarker: ".codex/",
+  locate: locateCodex,
   // a rollout starts with session_meta; a subagent's (auto-review) is not a conversation to show
   validTranscript: async (fs, path) => {
     const head = await codexHead(fs, path);

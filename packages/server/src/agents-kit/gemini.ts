@@ -4,6 +4,7 @@ import { UUID, plain } from "./screen.ts";
 import { parseGemini } from "../transcripts/parse/gemini.ts";
 import { BUILTIN, geminiCommands, geminiSkills } from "../commands.ts";
 import { geminiFork } from "../fork.ts";
+import { locateGemini } from "../transcripts/resolve.ts";
 import type { AgentAdapter } from "./types.ts";
 
 /** What gemini shows in its empty box (normal, shell mode, vim mode, voice mode). */
@@ -59,6 +60,7 @@ export const gemini: AgentAdapter = {
   submitCheck: true,
   homeMarker: ".gemini/",
   sessionInHead: true,
+  locate: locateGemini,
   parse: parseGemini,
   fork: ({ fs, source, before, newId }) => geminiFork(fs, source, before, newId),
   // its custom commands and skills; it keeps a built-in's name for the built-in (the other one is renamed)
