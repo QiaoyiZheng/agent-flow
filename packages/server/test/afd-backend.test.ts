@@ -116,7 +116,9 @@ describe("an agent in a pane of afd", () => {
     expect(await status()).toBe("done");
     afd.reportAgentState(ws.paneId, "claude", "blocked");
     expect(await status()).toBe("blocked");
-    expect(await status()).toBe("blocked"); // while its screen stays as it is
+    // ... while its screen stays as it is, and its input box is not what it shows
+    await Bun.sleep(1600);
+    expect(await status()).not.toBe("blocked");
     expect(claudeHookState("Notification", "Claude needs your permission to use Bash")).toBe("blocked");
     expect(claudeHookState("Notification", "Claude is waiting for your input")).toBeUndefined();
     expect([claudeHookState("UserPromptSubmit"), claudeHookState("Stop"), claudeHookState("PreToolUse")]).toEqual(["working", "done", undefined]);

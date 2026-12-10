@@ -222,7 +222,9 @@ export class Afd implements TerminalBackend {
     if (h && h.kind === kind) {
       h.seq ??= p.seq;
       const age = now - h.at;
-      const holds = h.state === "working" ? age < 5000 : h.state === "done" ? age < 1500 : p.seq === h.seq;
+      // (a permission is asked in place of its input box: with the box on screen, nothing is asked any more)
+      const boxShown = () => adapterOf(kind)?.inputText((p.tail ?? "").split("\n")) !== undefined;
+      const holds = h.state === "working" ? age < 5000 : h.state === "done" ? age < 1500 : p.seq === h.seq && (age < 1500 || !boxShown());
       if (holds) {
         this.status.set(p.id, { seq: -1, title: p.title, kind, status: h.state, firstInput: prev?.firstInput ?? p.inputSeq });
         return h.state;

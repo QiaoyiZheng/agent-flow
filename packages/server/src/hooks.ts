@@ -31,12 +31,17 @@ export function claudeHookCommand(sock: string) {
 export const CLAUDE_HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "Notification"] as const;
 
 export function hookRoutes(w: Workspaces): Record<string, RouteHandler> {
+  /** The last hook events that came in, for looking into "its status is wrong" (GET /hook/recent). */
+  const recent: { at: string; pane: string; event: string; state?: HookState }[] = [];
   return {
+    "GET /hook/recent": () => ({ recent }),
     "POST /hook/claude": async ({ body, url }) => {
       const pane = url.searchParams.get("pane") ?? "";
       if (!pane || !w.model.panes.some((p) => p.id === pane)) return { ok: true };
       if (body.hook_event_name === "SessionStart" && body.session_id) w.rememberSession(pane, String(body.session_id), body.transcript_path ? String(body.transcript_path) : undefined, "claude");
       const state = claudeHookState(body.hook_event_name, body.message);
+      recent.push({ at: new Date().toISOString(), pane, event: String(body.hook_event_name ?? ""), state });
+      if (recent.length > 50) recent.shift();
       if (state) {
         const r = w.route(pane);
         if (r.backend.reportAgentState) {
