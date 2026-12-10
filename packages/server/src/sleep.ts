@@ -498,7 +498,7 @@ export class Sleeper {
       pane: p.id,
       agent: p.agent!,
       name: p.agentName,
-      bin: p.agent!,
+      bin: adapterOf(p.agent)?.bin ?? p.agent!,
       args,
       cwd: p.cwd,
       status: p.agentStatus,

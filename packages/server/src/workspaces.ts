@@ -1786,7 +1786,7 @@ export class Workspaces {
           }
           if (!res.ok && res.code !== "agent_not_ready") throw new AfError("resume_failed", `${rec.agent} did not start again (${res.code}: ${res.message})`);
         } else {
-          await r.backend.runInPane(r.raw, `cd ${sq(rec.cwd ?? p?.cwd ?? "~")} && ${[rec.agent, ...args].map(sq).join(" ")}`);
+          await r.backend.runInPane(r.raw, `cd ${sq(rec.cwd ?? p?.cwd ?? "~")} && ${[adapterOf(rec.agent)?.bin ?? rec.agent, ...args].map(sq).join(" ")}`);
           await this.awaitAgentReady(pane, rec.agent);
         }
         this.changed(r.m.meta.id);

@@ -697,7 +697,7 @@ export function AgentView({ paneId, agent, status, background, asleep, exited, f
           )}
         </span>
         {!isMember && source && !source.pending && <RefreshButton pane={paneId} agent={agent} working={status === "working"} />}
-        {source && !source.pending && (
+        {source && !source.pending && source.agent !== "antigravity" && (
           <button disabled={forking} onClick={() => fork()} title="Fork: a new agent next to this one, with this whole conversation so far">
             {forking ? "forking…" : "⑂ Fork"}
           </button>

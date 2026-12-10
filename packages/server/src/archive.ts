@@ -16,6 +16,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { AGENT_KINDS, ARCHIVE_PREFIX, type ArchivedAgent, type ChatSource } from "@af/core";
+import { adapterOf } from "./agents-kit/index.ts";
 import { keptOptions, resumeArgs, sessionOf } from "./agent-session.ts";
 import { AfError } from "./errors.ts";
 import type { SleepRecord, Sleeper } from "./sleep.ts";
@@ -201,7 +202,7 @@ export class Archive {
       pane,
       agent: last.agent,
       name: last.name,
-      bin: last.agent,
+      bin: adapterOf(last.agent)?.bin ?? last.agent,
       args: keptOptions(last.agent, args),
       cwd: last.cwd ?? paneCwd,
       status: "idle",
