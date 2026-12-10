@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { fromBottom, plain } from "./screen.ts";
+import { bottom, fromBottom, plain } from "./screen.ts";
 import { parseOmp } from "../transcripts/parse/omp.ts";
 import { BUILTIN, ompSkills, withBuiltins } from "../commands.ts";
 import { forkByCopy, ompLeafMarker } from "../fork.ts";
@@ -45,6 +45,8 @@ export const omp: AgentAdapter = {
   slashCommands: async ({ fs, cwd }) => withBuiltins(BUILTIN.omp, await ompSkills(fs, cwd)),
   rewindHint: "↑/↓ to the point to go back to, Enter to rewind, Esc to cancel.",
 
+  // a spinner and "Working" in its status line or its box's edge
+  working: (lines) => bottom(lines, 14).some((l) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+\S/.test(l) || /\bWorking\.\.\./.test(l)),
   // "╰─ " + text, plus a dim gray completion hint after the cursor, which is left out
   inputText: (lines) =>
     fromBottom(lines, (t, raw) => {

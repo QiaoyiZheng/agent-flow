@@ -12,5 +12,8 @@ export function fromBottom<T>(rawLines: string[], look: (text: string, raw: stri
   return undefined;
 }
 
+/** The last `n` rows that have text. */
+export const bottom = (lines: string[], n: number) => lines.filter((l) => l.trim()).slice(-n);
+
 export const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 export const ESC_ESC = [{ keys: ["esc"] }, { wait: 120 }, { keys: ["esc"] }];

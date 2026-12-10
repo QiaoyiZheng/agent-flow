@@ -1,5 +1,8 @@
-// A live view of one Herdr pane. Herdr renders the screen and streams diffs, so xterm keeps no scrollback:
-// the wheel asks Herdr to scroll instead (see spikes/s1-terminal/RESULT.md).
+// A live view of one pane's terminal. Two kinds of stream:
+//   raw (afd)     a snapshot of the screen with its history, then the pane's own output: xterm keeps the scrollback and
+//                 the wheel scrolls it here
+//   drawn (Herdr) the backend renders the screen and streams differences, so xterm keeps no scrollback and the wheel
+//                 asks the backend to scroll (see spikes/s1-terminal/RESULT.md)
 
 import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
@@ -31,6 +34,12 @@ const THEME = {
 };
 
 let seq = 0;
+
+/**
+ * Answers a terminal gives by itself to a program's questions (cursor position, device attributes, colours, modes).
+ * On a raw stream the daemon's own emulator answers them; this one's must not be sent too.
+ */
+const AUTO_REPLY = /^(?:\x1b\[[?>]?[\d;]*c|\x1b\[\d+;\d+R|\x1b\[\??[\d;]*n|\x1b\[\??[\d;]*\$y|\x1b\[\?[\d;]*u|\x1b\]\d+;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[\s\S]*\x1b\\)+$/;
 
 /**
  * `strip`: show only `viewHeight` px of a terminal that is really `fullHeight` px tall, following the last
@@ -74,9 +83,18 @@ export function Terminal({
     term.open(el);
     fit.fit();
 
+    let raw = false;
     const off = onTerm(id, (m) => {
       if (m.type === "term.frame") {
         setStatus("live");
+        if (m.raw && m.full) {
+          // a raw stream starts (or starts again) with everything so far
+          raw = true;
+          term.reset();
+          term.options.scrollback = 5000;
+        }
+        // someone else sizes this terminal (a watcher, or another page that typed last): show it at its size
+        if (m.raw && mode === "observe" && (m.width !== term.cols || m.height !== term.rows)) term.resize(m.width, m.height);
         const bin = atob(m.bytes);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -110,7 +128,10 @@ export function Terminal({
     };
     if (autoFocus && mode === "control") term.focus();
 
-    const input = term.onData((text) => send({ type: "term.input", id, text }));
+    const input = term.onData((text) => {
+      if (raw && AUTO_REPLY.test(text)) return;
+      send({ type: "term.input", id, text });
+    });
     // keys go to the agent as typed (Esc, Ctrl+C, Ctrl+D…), except Ctrl/Cmd+C with text selected: that copies
     term.attachCustomKeyEventHandler((e) => {
       if (e.type === "keydown" && (e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "C") && term.hasSelection()) {
@@ -122,10 +143,11 @@ export function Terminal({
     });
     // With scrollback 0, xterm would turn wheel events into Up/Down arrow keys and type them into the agent
     // (recalling old prompts). Herdr owns the history, so the wheel goes to Herdr instead.
-    term.attachCustomWheelEventHandler(() => false);
+    // (a raw stream has its history here: xterm scrolls it itself)
+    term.attachCustomWheelEventHandler(() => raw && !stripRef.current);
     let wheelAcc = 0;
     const onWheel = (e: WheelEvent) => {
-      if (stripRef.current) return; // in a strip the wheel scrolls the rendered view instead
+      if (stripRef.current || raw) return; // in a strip the wheel scrolls the rendered view instead
       e.preventDefault();
       wheelAcc += e.deltaY;
       const lines = Math.trunc(wheelAcc / 16);

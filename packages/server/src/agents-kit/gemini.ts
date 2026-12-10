@@ -1,6 +1,6 @@
 import { basename, dirname } from "node:path";
 import { geminiInputRows } from "../menu.ts";
-import { UUID, plain } from "./screen.ts";
+import { UUID, bottom, plain } from "./screen.ts";
 import { parseGemini } from "../transcripts/parse/gemini.ts";
 import { BUILTIN, geminiCommands, geminiSkills } from "../commands.ts";
 import { geminiFork } from "../fork.ts";
@@ -70,6 +70,8 @@ export const gemini: AgentAdapter = {
   },
   rewindHint: "↑/↓ to the message to go back to, Enter, then choose Rewind conversation. Esc to cancel.",
 
+  // "(esc to cancel, 12s)" next to its spinner while it works
+  working: (lines) => bottom(lines, 14).some((l) => /esc to cancel/i.test(l)),
   // " > " + text between ▄▄▄ and ▀▀▀ rows; its placeholder is drawn gray after the cursor
   inputText: (lines) => {
     const shown = lines.map((l) => plain(l).replace(/\u00a0/g, " ").replace(/\s+$/, ""));

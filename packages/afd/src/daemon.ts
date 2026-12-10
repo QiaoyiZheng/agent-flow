@@ -225,7 +225,7 @@ export class Daemon {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
       // another multiplexer's or another pane's identity is not this pane's
-      if (v === undefined || /^(HERDR_|TMUX|STY$|AF_TEAM$|AF_AGENT$|AF_PANE_ID$|AF_OUT$|ORCA_)/.test(k)) continue;
+      if (v === undefined || /^(HERDR_|TMUX|STY$|AF_TEAM$|AF_AGENT$|AF_PANE_ID$|AF_OUT$|AF_SECOND_SERVER$|AF_BACKEND$|ORCA_|CLAUDECODE$|CLAUDE_CODE_|CODEX_SANDBOX)/.test(k)) continue;
       env[k] = v;
     }
     Object.assign(env, { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "agent-flow", AF_PANE_ID: p.id, HERDR_PANE_ID: p.id }, p.env);

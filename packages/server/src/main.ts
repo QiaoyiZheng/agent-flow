@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { connect } from "node:net";
 import { loadConfig, writeClaudeSettings } from "./agents.ts";
-import { Herdr } from "./herdr.ts";
+import { Herdr, type TerminalBackend } from "./herdr.ts";
+import { Afd } from "./afd-backend.ts";
 import { Teams } from "./teams.ts";
 import { makeTranscriptAccess } from "./access.ts";
 import { serve } from "./api.ts";
@@ -18,6 +19,30 @@ import { RemoteAf } from "./remote-af.ts";
 
 export const afHome = () => process.env.AF_HOME ?? join(homedir(), ".agent-flow");
 const repoRoot = resolve(import.meta.dir, "../../..");
+
+export function backendChoice(home: string): "afd" | "herdr" {
+  let fromConfig: unknown;
+  try {
+    fromConfig = JSON.parse(readFileSync(join(home, "config.json"), "utf8")).backend;
+  } catch {}
+  return (process.env.AF_BACKEND ?? fromConfig) === "afd" ? "afd" : "herdr";
+}
+
+/**
+ * afd on this machine: started when its socket does not answer, as a process of its own that outlives this server
+ * (its terminals with it). Its state and log are under <home>/afd.
+ */
+export function localAfd(home: string) {
+  const dir = join(home, "afd");
+  const sock = join(dir, "afd.sock");
+  const start = async () => {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const log = Bun.file(join(dir, "afd.log"));
+    const p = Bun.spawn([process.execPath, join(repoRoot, "packages/afd/src/main.ts"), "--dir", dir, "--sock", sock], { stdin: "ignore", stdout: log, stderr: log, cwd: homedir() });
+    p.unref();
+  };
+  return new Afd(sock, { start, machinesFile: join(home, "afd-machines.json") });
+}
 
 /** Write ~/.agent-flow/bin/af so agents (and the user) can call the CLI. */
 function installShim(home: string) {
@@ -58,9 +83,11 @@ export async function main(argv: string[]) {
   if (!existsSync(tokenFile)) writeFileSync(tokenFile, crypto.randomUUID().replace(/-/g, ""), { mode: 0o600 });
   const token = readFileSync(tokenFile, "utf8").trim();
 
-  const backend = new Herdr();
+  // the terminal backend: afd (agent-flow's own daemon; AF_BACKEND=afd or "backend": "afd" in config.json), else Herdr
+  const useAfd = backendChoice(home) === "afd";
+  const backend: TerminalBackend = useAfd ? localAfd(home) : new Herdr();
   await backend.listAgents().catch((e) => {
-    console.error(`${(e as Error).message}\nStart Herdr first (run \`herdr\` in a terminal).`);
+    console.error(useAfd ? `${(e as Error).message}\nThe terminal daemon (afd) did not start; see ${join(home, "afd", "afd.log")}.` : `${(e as Error).message}\nStart Herdr first (run \`herdr\` in a terminal).`);
     process.exit(1);
   });
   const binDir = installShim(home);
@@ -74,7 +101,7 @@ export async function main(argv: string[]) {
     paneEnv: () => ({ AF_SOCK: sock, PATH: `${binDir}:${process.env.PATH ?? ""}` }),
     remote: (spec, onChange) => {
       const remote = new RemoteMachine(spec, join(home, "ssh"), onChange);
-      return { remote, backend: () => new Herdr(backend.bin, remote.sock, (p, mode, cols, rows) => remote.terminalArgv(p, mode, cols, rows)) };
+      return { remote, backend: () => new Herdr(backend instanceof Herdr ? backend.bin : undefined, remote.sock, (p, mode, cols, rows) => remote.terminalArgv(p, mode, cols, rows)) };
     },
   });
   await w.start();

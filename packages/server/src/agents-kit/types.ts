@@ -131,6 +131,11 @@ export interface AgentAdapter {
 
   // ---- reading its screen
   /**
+   * Whether it works on a turn now, from the bottom rows of its screen (text) and its terminal title. Used where the
+   * terminal backend does not tell an agent's state itself (afd).
+   */
+  working?(lines: string[], title: string | undefined): boolean;
+  /**
    * What is typed in its own input box, from its screen's lines with colour codes: "" when empty, undefined when
    * the box is not on screen (a picker or a dialog is).
    */

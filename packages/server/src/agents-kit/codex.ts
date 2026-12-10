@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { ESC_ESC, UUID, fromBottom } from "./screen.ts";
+import { ESC_ESC, UUID, bottom, fromBottom } from "./screen.ts";
 import { parseCodex } from "../transcripts/parse/codex.ts";
 import { BUILTIN, codexSkills, transcriptHead, withBuiltins } from "../commands.ts";
 import { codexForkPlan } from "../fork.ts";
@@ -82,6 +82,8 @@ export const codex: AgentAdapter = {
   slashCommands: async ({ fs, transcript }) => withBuiltins(BUILTIN.codex, transcript ? codexSkills(await transcriptHead(fs, transcript)) : []),
   rewindHint: "↑/↓ to the message to go back to, Enter to revert to it, Esc to cancel.",
 
+  // a spinner in its title, or its status line with the running timer: "• Working (12s • esc to interrupt)"
+  working: (lines, title) => /(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)/.test(title ?? "") || bottom(lines, 14).some((l) => /\((?:\d+[hm] )*\d+s(?: • [^)]*? to interrupt)?\)/.test(l) && !/^\s*›/.test(l)),
   // "›" + text; its placeholder ("Ask Codex to do anything", examples) is drawn dim
   inputText: (lines) =>
     fromBottom(lines, (t, raw) => {
