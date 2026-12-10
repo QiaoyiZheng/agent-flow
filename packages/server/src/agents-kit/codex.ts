@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { ESC_ESC, UUID, fromBottom } from "./screen.ts";
+import { parseCodex } from "../transcripts/parse/codex.ts";
 import type { AgentAdapter, Role } from "./types.ts";
 
 const TOML_LITERAL_FENCE = "'".repeat(3);
@@ -37,6 +38,10 @@ export const codex: AgentAdapter = {
   // --no-alt-screen: in the alternate screen the terminal keeps no scrollback, so the UI could not scroll codex back
   // profile: already written where codex runs (another machine: see codexProfileToml)
   protocolArgs: (role, protocolFile, extra, _config, _session, profile) => ["-p", profile ?? writeCodexProfile(role, protocolFile), "--no-alt-screen", "-c", "sandbox_workspace_write.network_access=true", ...extra],
+  remoteProfile: (role, text) => {
+    const p = codexProfileToml(role, text);
+    return { name: p.name, path: `.codex/${p.file}`, content: p.toml };
+  },
 
   options: {
     value: ["-c", "--config", "-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval", "-p", "--profile", "-C", "--cd", "--add-dir", "--enable", "--disable", "--local-provider", "--remote", "--remote-auth-token-env"],
@@ -61,6 +66,7 @@ export const codex: AgentAdapter = {
   // while a tool call runs it holds the message; Esc then sends it now. Esc with nothing held stops the turn, so it
   // is pressed only while that line is on screen.
   steerNow: { waiting: /Messages to be submitted after next tool call/i, keys: ["esc"] },
+  parse: parseCodex,
   rewindHint: "↑/↓ to the message to go back to, Enter to revert to it, Esc to cancel.",
 
   // "›" + text; its placeholder ("Ask Codex to do anything", examples) is drawn dim

@@ -3,7 +3,8 @@
 // registry (agents-kit/index.ts) and has no per-agent branches. A new agent is one new file plus one line in the
 // registry.
 
-import type { AgentKind, ChatSource } from "@af/core";
+import type { AgentKind, ChatOp, ChatSource } from "@af/core";
+import type { ParseCtx } from "../transcripts/parse/common.ts";
 
 /** The protocol an agent is started with: a team member (mode 2) or a router. */
 export type Role = "member" | "router";
@@ -50,6 +51,19 @@ export interface AgentAdapter {
    */
   protocolArgs(role: Role, protocolFile: string, extra: string[], config: AgentConfig, session?: string, profile?: string): string[];
 
+  /**
+   * How a team protocol reaches it: "flags" (protocolArgs; the default), or "first-message": it has no way to add
+   * to its system prompt without side effects, so the protocol is typed as its first message and it starts plain.
+   */
+  protocolVia?: "flags" | "first-message";
+  /**
+   * A file the protocol needs on a machine other than this one (codex's profile), under that machine's home; its
+   * `name` is passed to protocolArgs as `profile`.
+   */
+  remoteProfile?(role: Role, protocolText: string): { name: string; path: string; content: string };
+  /** The arguments for a new conversation with the options it had (`kept`); default: `kept` as they are. */
+  freshArgs?(kept: string[], opts: { session?: string; claudeSettings?: string }): string[];
+
   // ---- resuming
   /**
    * Its command-line options: those that take a value (the next argument) or several, those dropped on a resume
@@ -74,6 +88,17 @@ export interface AgentAdapter {
   steerNow?: { waiting: RegExp; keys: string[] };
   /** What its rewind picker needs from the user next. */
   rewindHint: string;
+
+  /** After a message is typed and sent, its text can stay in the box unsent: looked at again and submitted. */
+  submitCheck?: boolean;
+  /** It runs background tasks past the end of a turn (looked for in its tasks folder: background.ts). */
+  backgroundTasks?: boolean;
+  /** It can schedule work for later (crons, wake-ups, found in its transcript): not stopped while one is pending. */
+  schedules?: boolean;
+
+  // ---- its conversation
+  /** One line of its transcript file → chat operations. Unknown lines give none; never throws on a bad line. */
+  parse(line: any, ctx: ParseCtx): ChatOp[];
 
   // ---- reading its screen
   /**

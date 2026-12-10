@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { fromBottom, plain } from "./screen.ts";
+import { parseOmp } from "../transcripts/parse/omp.ts";
 import type { AgentAdapter } from "./types.ts";
 
 export const omp: AgentAdapter = {
@@ -27,6 +28,7 @@ export const omp: AgentAdapter = {
     exit: [{ keys: ["ctrl+c"] }, { wait: 150 }, { keys: ["ctrl+d"] }],
   },
   // Enter while it works sends the message now (a running command moves to the background): no steerNow
+  parse: parseOmp,
   rewindHint: "↑/↓ to the point to go back to, Enter to rewind, Esc to cancel.",
 
   // "╰─ " + text, plus a dim gray completion hint after the cursor, which is left out

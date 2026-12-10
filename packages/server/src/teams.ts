@@ -9,6 +9,7 @@
 // Every change is an event in teams/<id>/events.jsonl (packages/core/src/team.ts replays them), written before the
 // side effect it stands for is done, so a restart neither loses nor repeats work.
 
+import { adapterFor, adapterOf } from "./agents-kit/index.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -61,7 +62,6 @@ import { type AgentConfig, type Role, configForHost, launchArgs, newSessionId, p
 import { sq } from "./remote.ts";
 import type { PlaybookLibrary } from "./playbooks.ts";
 import { type Host, addWorktree, gitTop, hostOf, hostPathOf } from "./hosts.ts";
-import { codexProfileToml } from "./agents.ts";
 import { type Peek, TRANSIENT } from "./transcripts/peek.ts";
 import { agentMdText, contextChanges, contextFiles, sameContext } from "./context.ts";
 
@@ -609,7 +609,7 @@ export class Teams {
     this.emit(t, { type: "member.added", at: this.now(), member: m });
     // gemini cannot add to its system prompt; a protocol file passed with "@file" needs its folder added to gemini's
     // workspace, which makes it ask whether to trust that folder. So the protocol is its first message instead.
-    const typedProtocol = a.kind === "gemini" && a.protocol !== "none";
+    const typedProtocol = adapterFor(a.kind).protocolVia === "first-message" && a.protocol !== "none";
     if (typedProtocol)
       this.queueMessage(t, {
         member: a.name,
@@ -637,9 +637,9 @@ export class Teams {
         const text = readFileSync(protocolFile, "utf8");
         protocolFile = hostPathOf(host, this.opts.home, protocolFile);
         await host.writeFile(protocolFile, text);
-        if (a.kind === "codex") {
-          const prof = codexProfileToml(a.protocol as Role, text);
-          await host.writeFile(`${host.home}/.codex/${prof.file}`, prof.toml);
+        const prof = adapterFor(a.kind).remoteProfile?.(a.protocol as Role, text);
+        if (prof) {
+          await host.writeFile(`${host.home}/${prof.path}`, prof.content);
           codexProfile = prof.name;
         }
       }

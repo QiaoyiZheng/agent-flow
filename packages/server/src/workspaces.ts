@@ -6,6 +6,7 @@
 // A viewer pane is an ordinary local Herdr pane that runs `af viewer`; the registry here tells the web UI
 // to draw a rich file/web view for it instead.
 
+import { adapterFor, adapterOf } from "./agents-kit/index.ts";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { AGENT_KINDS, type AgentKind, type ChatSource, type HLayout, type HMachine, type HPane, type HTab, type HWorkspace, type HerdrModel, type LayoutNode, type QueuedMessage, type ShowRequest, type SplitDirection, type ViewRec, MACHINE_SEP, splitId } from "@af/core";
@@ -599,12 +600,12 @@ export class Workspaces {
     const state = (m.background ??= new Map());
     const prev = m.since;
     const due = panes.filter((x) => {
-      if (x.agent !== "claude" || (x.agentStatus !== "done" && x.agentStatus !== "idle")) return false;
+      if (!adapterOf(x.agent)?.backgroundTasks || (x.agentStatus !== "done" && x.agentStatus !== "idle")) return false;
       const was = prev?.get(x.id)?.status;
       const st = state.get(x.id);
       return !st || was === "working" || (st.n > 0 && Date.now() - st.at >= 3000);
     });
-    for (const x of panes) if (x.agent !== "claude" || x.agentStatus === "working" || x.agentStatus === "blocked") state.delete(x.id);
+    for (const x of panes) if (!adapterOf(x.agent)?.backgroundTasks || x.agentStatus === "working" || x.agentStatus === "blocked") state.delete(x.id);
     for (const id of state.keys()) if (!panes.some((x) => x.id === id)) state.delete(id);
     if (due.length) {
       const dirs = new Map<string, string>();
@@ -637,13 +638,13 @@ export class Workspaces {
     const state = (m.background ??= new Map());
     const pending = (m.bgPending ??= new Set());
     const prev = m.since;
-    for (const x of panes) if (x.agent !== "claude" || x.agentStatus === "working" || x.agentStatus === "blocked") (state.delete(x.id), pending.delete(x.id));
+    for (const x of panes) if (!adapterOf(x.agent)?.backgroundTasks || x.agentStatus === "working" || x.agentStatus === "blocked") (state.delete(x.id), pending.delete(x.id));
     for (const id of state.keys()) if (!panes.some((x) => x.id === id)) state.delete(id);
     // the status change a check is for: once a check for it has answered, it is not due again for it (the turn end
     // waits for the answer, so the saved status still says "working" when the answer is applied)
     const change = (id: string) => `${prev?.get(id)?.status}@${prev?.get(id)?.at ?? ""}`;
     const due = panes.filter((x) => {
-      if (x.agent !== "claude" || (x.agentStatus !== "done" && x.agentStatus !== "idle") || pending.has(x.id)) return false;
+      if (!adapterOf(x.agent)?.backgroundTasks || (x.agentStatus !== "done" && x.agentStatus !== "idle") || pending.has(x.id)) return false;
       const was = prev?.get(x.id)?.status;
       const st = state.get(x.id);
       return !st || (was === "working" && st.for !== change(x.id)) || (st.n > 0 && Date.now() - st.at >= 6000);
@@ -1057,7 +1058,7 @@ export class Workspaces {
     if (!byUser && (await this.userTyping(pane))) throw new AfError("user_typing", "the user is typing to this agent in its terminal; try again when they have sent it", 409);
     await r.backend.prompt(r.raw, text);
     this.promptedAt.set(pane, Date.now());
-    if (this.pane(pane).agent === "gemini") await this.submitIfLeft(pane, text);
+    if (adapterOf(this.pane(pane).agent)?.submitCheck) await this.submitIfLeft(pane, text);
   }
 
   /**

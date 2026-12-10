@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { ESC_ESC, fromBottom } from "./screen.ts";
+import { parseClaude } from "../transcripts/parse/claude.ts";
 import type { AgentAdapter } from "./types.ts";
 
 export const claude: AgentAdapter = {
@@ -9,6 +10,7 @@ export const claude: AgentAdapter = {
   newSessionId: () => crypto.randomUUID(),
   plainArgs: (extra, config, session) => [...(session ? ["--session-id", session] : []), ...(config.claudeSettings ? ["--settings", config.claudeSettings] : []), ...extra],
   protocolArgs: (_role, protocolFile, extra, config, session) => ["--append-system-prompt-file", protocolFile, ...(session ? ["--session-id", session] : []), ...(config.claudeSettings ? ["--settings", config.claudeSettings] : []), ...extra],
+  freshArgs: (kept, opts) => [...kept, ...(opts.session ? ["--session-id", opts.session] : []), ...(opts.claudeSettings && !kept.includes("--settings") ? ["--settings", opts.claudeSettings] : [])],
 
   options: {
     value: ["--settings", "--permission-mode", "--model", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file", "--effort", "--fallback-model", "--agent", "--agents", "--setting-sources", "--output-format", "--input-format", "--name", "-n", "--debug-file", "--max-budget-usd", "--json-schema", "--plugin-dir", "--session-id", "--resume", "-r", "--from-pr"],
@@ -32,6 +34,9 @@ export const claude: AgentAdapter = {
   },
   // Enter while it works queues the message ("ctrl+enter to send now" under the box); Ctrl+Enter sends it now
   steerNow: { waiting: /to send now/i, keys: ["ctrl+enter"] },
+  backgroundTasks: true,
+  schedules: true,
+  parse: parseClaude,
   rewindHint: "Pick the message to go back to, then choose Restore conversation.",
 
   // "❯" + no-break space + text

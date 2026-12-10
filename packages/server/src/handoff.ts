@@ -10,6 +10,7 @@
 //      sessions still running report to it. Its first message: read the handoff document; who was closed, who runs.
 // Settings: "handoff": {"at": 0.8} in ~/.agent-flow/config.json; {"at": 0} turns the request off (af handoff stays).
 
+import { adapterFor, adapterOf } from "./agents-kit/index.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { splitId } from "@af/core";
@@ -39,8 +40,7 @@ export function loadHandoffSettings(home: string): HandoffSettings {
 /** The arguments for a new conversation of `agent` started with `args`: its options, without the ones for one conversation. */
 export function freshArgs(agent: string, args: string[], opts: { session?: string; claudeSettings?: string } = {}): string[] {
   const keep = keptOptions(agent, args);
-  if (agent !== "claude") return keep;
-  return [...keep, ...(opts.session ? ["--session-id", opts.session] : []), ...(opts.claudeSettings && !keep.includes("--settings") ? ["--settings", opts.claudeSettings] : [])];
+  return adapterOf(agent)?.freshArgs?.(keep, opts) ?? keep;
 }
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -226,7 +226,7 @@ export class Handoffs {
       if (!me) throw new AfError("no_process", `cannot find ${p.agent}'s process`);
       const r = await this.access.resolve(pane).catch(() => undefined);
       const transcript = r && "source" in r && !r.source.pending ? r.source.path : undefined;
-      const session = p.agent === "claude" ? crypto.randomUUID() : undefined;
+      const session = adapterOf(p.agent)?.newSessionId?.();
       const local = splitId(pane).machine === "local";
       const args = freshArgs(p.agent, agentArgs(p.agent, me.argv), { session, claudeSettings: local ? this.opts.claudeSettings : undefined });
       // the sessions it started: those with nothing left to do are closed; those still running stay, for the new one

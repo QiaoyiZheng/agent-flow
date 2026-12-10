@@ -1,6 +1,7 @@
 import { basename, dirname } from "node:path";
 import { geminiInputRows } from "../menu.ts";
 import { UUID, plain } from "./screen.ts";
+import { parseGemini } from "../transcripts/parse/gemini.ts";
 import type { AgentAdapter } from "./types.ts";
 
 /** What gemini shows in its empty box (normal, shell mode, vim mode, voice mode). */
@@ -17,6 +18,9 @@ export const gemini: AgentAdapter = {
   // every update), so the protocol is its first message: -i runs it and stays interactive, and "@<file>" is Gemini's
   // own way of putting a file's text into a message (the folder must be in its workspace).
   protocolArgs: (_role, protocolFile, extra) => ["--include-directories", dirname(protocolFile), "-i", `@${protocolFile} These are your agent-flow instructions for this whole session. Reply only: ready`, ...extra],
+  // a protocol file passed with "@file" needs its folder in gemini's workspace, which makes it ask whether to trust
+  // that folder (every member stopped there, 2026-11-04): teams type the protocol as its first message instead
+  protocolVia: "first-message",
 
   options: {
     value: ["-m", "--model", "--approval-mode", "--include-directories", "-e", "--extensions", "--allowed-tools", "--allowed-mcp-server-names", "--output-format", "-i", "--prompt-interactive", "-p", "--prompt", "-r", "--resume", "--session-id", "--session-file"],
@@ -50,6 +54,8 @@ export const gemini: AgentAdapter = {
   clearBox: { keys: ["ctrl+e", "ctrl+u", "backspace"], perLine: true },
   // (0.66) Enter while it works queues the message ("Queued (press ↑ to edit):") until the turn ends; no key sends it sooner
   steerNow: { waiting: /Queued \(press ↑ to edit\):/, keys: [] },
+  submitCheck: true,
+  parse: parseGemini,
   rewindHint: "↑/↓ to the message to go back to, Enter, then choose Rewind conversation. Esc to cancel.",
 
   // " > " + text between ▄▄▄ and ▀▀▀ rows; its placeholder is drawn gray after the cursor

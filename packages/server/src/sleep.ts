@@ -13,6 +13,7 @@
 // How each agent resumes: claude --resume <id>, codex resume <id>, omp --resume=<path>, gemini --resume <id>, with the
 // flags it was started with, minus the ones that start a new conversation or send a first message.
 
+import { adapterFor, adapterOf } from "./agents-kit/index.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ChatSource, HPane } from "@af/core";
@@ -476,7 +477,7 @@ export class Sleeper {
   private async plan(p: HPane, me: { pid: number; argv: string[] }): Promise<{ rec: SleepRecord } | { keep: string }> {
     const r = await this.access.resolve(p.id);
     const source = "source" in r && !r.source.pending ? r.source : undefined;
-    if (p.agent === "claude" && source) {
+    if (adapterOf(p.agent)?.schedules && source) {
       const out = await this.access.fsFor(p.id).fs.sh(`grep -h -E ${sq(SCHEDULE_GREP)} ${sq(source.path)} 2>/dev/null | tail -n 200`).catch(() => "");
       const sched = scheduledWork(out.split("\n").filter(Boolean), this.now());
       if (sched) return { keep: sched };
