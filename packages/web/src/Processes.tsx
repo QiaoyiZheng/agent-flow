@@ -28,7 +28,7 @@ interface Settings {
   remote: boolean;
 }
 
-const KINDS = new Set(["claude", "codex", "omp", "gemini"]);
+const KINDS = new Set<string>(AGENT_KINDS);
 
 const span = (ms: number) => {
   const m = Math.max(0, Math.round(ms / 60_000));

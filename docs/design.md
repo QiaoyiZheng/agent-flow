@@ -281,6 +281,23 @@ server 每秒看一次 Herdr 的状态，再加上屏幕和对话记录：
 
 `AF_SECOND_SERVER=1`（配合自己的 `AF_HOME`、`AF_SOCK`、`--port`）：在主 server 旁边再开一个（测试、试一个分支）。它不改写用户 skill 目录里的 skill，也不交付 agent 改过的文档（这两件事由主 server 做），所以不会影响用户正在用的 session。
 
+### 9.2 agent 适配器（`packages/server/src/agents-kit/`，2026-12-10）
+
+每种 agent 一个文件，实现 `AgentAdapter`（`types.ts`）；其余代码只问注册表（`adapterOf(kind)`），不再按 agent 名字分支。一个适配器包含：
+
+| 部分 | 内容 |
+|---|---|
+| 启动 | 默认参数、普通会话的参数、注入协议的参数（或 `protocolVia: "first-message"`）、远程机器上要写的 profile、新会话 id |
+| 恢复 | 命令行选项表（带值的、恢复时丢掉的、指向文件的）、恢复参数、从对话文件和后端报告里认出会话、认出自己的进程 |
+| 操控 | 中断 / 回退 / 清空 / 退出的按键，清输入框的按键，"立即送进当前这一轮"的做法，回退提示 |
+| 行为 | 发送后是否要复查输入框、有没有后台任务、会不会自己定时、Esc 是否把消息收回 |
+| 对话 | 对话文件解析器、怎么找到 pane 的对话（`locate`，没有就用后端报告的路径）、文件是否有效、fork、"/" 菜单 |
+| 读屏幕 | 输入框里打了什么 |
+
+**加一种新 agent**：写 `agents-kit/<kind>.ts`，在 `agents-kit/index.ts` 的列表里加一行，在 `@af/core` 的 `AGENT_KINDS` 里加上名字。网页里的 agent 列表（新建、分屏、进程面板）都来自 `AGENT_KINDS`。
+
+还没进适配器的：`menu.ts` 里 omp 和 gemini 的对话框形状、`rewind.ts` 的回退流程、网页 `AgentView.tsx` 里几处按 agent 写的文案。注册表只能在函数里读，不能在模块顶层读（适配器会反过来 import server 的代码）。
+
 ## 10. UI
 
 ### 10.1 布局（2026-11-02 第一次 UI 评审后改定）

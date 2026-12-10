@@ -1,6 +1,7 @@
 // Herdr's split layout for one tab: a binary tree of splits and panes. Dividers drag to resize; the new
 // ratio is written back to Herdr, so the Herdr TUI shows the same layout.
 
+import { AGENT_KINDS } from "@af/core";
 import { archivePane } from "./Archive";
 import { useRef, useState } from "react";
 import type { AgentKind, HPane, LayoutNode, ViewRec } from "@af/core";
@@ -79,7 +80,7 @@ function PaneView({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
   const kind = p?.agent ?? p?.lastAgent;
   const [menu, setMenu] = useState(false);
   const focused = ctx.focused === paneId;
-  const renderable = !view && ["claude", "codex", "omp", "gemini"].includes(kind ?? runAgent?.kind ?? "");
+  const renderable = !view && (AGENT_KINDS as readonly string[]).includes(kind ?? runAgent?.kind ?? "");
   const [raw, setRaw] = useState(() => localStorage.getItem(`af-raw:${paneId}`) === "1");
   const toggleRaw = () => {
     localStorage.setItem(`af-raw:${paneId}`, raw ? "0" : "1");
@@ -165,7 +166,7 @@ function PaneView({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
           </button>
           {menu && (
             <div className="menu" onMouseLeave={() => setMenu(false)}>
-              {(["claude", "codex", "omp", "gemini"] as AgentKind[]).map((k) => (
+              {AGENT_KINDS.map((k) => (
                 <div key={k} className="item" onClick={() => (setMenu(false), split("right", { kind: "agent", agentKind: k }))}>
                   <span style={{ color: kindColor(k) }}>●</span> {k} agent, right
                 </div>

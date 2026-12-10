@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { AGENT_KINDS } from "@af/core";
 import type { AgentKind, HPane } from "@af/core";
 
 interface PlaybookInfo {
@@ -460,10 +461,11 @@ function NewDialog({ onDone, machines, start }: { onDone: (workspaceId?: string)
             <div className="field">
               <label>Router agent</label>
               <select value={kind} onChange={(e) => setKind(e.target.value as AgentKind)}>
-                <option value="claude">claude</option>
-                <option value="codex">codex</option>
-                <option value="omp">omp</option>
-                <option value="gemini">gemini</option>
+                {AGENT_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
               </select>
             </div>
           </>
