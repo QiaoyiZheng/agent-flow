@@ -161,6 +161,10 @@ Panes (everyone; Herdr owns the layout, the web UI shows it):
   af deliver <file>... [--title T] [--note N]    hand a finished document to the user (open buttons under your reply)
   af split [PANE] [--down] [--agent K]           split a pane (default yours): a shell, or an agent
   af close <pane>
+  af archive <member|pane>                       put an idle agent away: its process stops, its tab closes, its conversation is kept
+  af archived [--json]                           the archived agents
+  af restore <id|member>                         bring one back in a new tab, on its conversation (work given to an
+                                                 archived member with af task --to / af tell restores it by itself)
   af workspace rename <workspace> "<name>"
   af connect <machine>                           connect a saved SSH machine (Herdr's own list); its ids look like ds03~w3:p4
                                                  it stays connected (and reconnects after restarts) until:
@@ -487,6 +491,24 @@ async function main() {
       if (!pos[0]) die("usage: af close <pane>");
       await call("POST", "/pane/close", { pane: pos[0] });
       return console.log(`closed ${pos[0]}`);
+    }
+    case "archive": {
+      if (!pos[0]) die("usage: af archive <member|pane>");
+      const r = await call("POST", "/archive", { pane: pos[0] });
+      return console.log(`archived ${r.archived.label} (${r.archived.agent}) as ${r.archived.id}; af restore ${r.archived.id} brings it back`);
+    }
+    case "archived": {
+      const r = await call("GET", "/archive");
+      return out(flags, r, () =>
+        (r.agents as { id: string; agent: string; label: string; title?: string; workspaceLabel: string; machine: string; at: string; reason: string }[])
+          .map((a) => `${a.id.padEnd(8)} ${a.label.padEnd(18)} ${a.agent.padEnd(7)} ${(a.machine === "local" ? a.workspaceLabel : `${a.machine}: ${a.workspaceLabel}`).padEnd(22)} ${a.at.slice(0, 16).replace("T", " ")}  ${a.reason}${a.title ? `  — ${a.title}` : ""}`)
+          .join("\n") || "nothing is archived",
+      );
+    }
+    case "restore": {
+      if (!pos[0]) die("usage: af restore <id|member>");
+      const r = await call("POST", "/archive/restore", { ref: pos[0] });
+      return console.log(`restored in ${r.paneId}`);
     }
     default:
       die(`unknown command ${cmd}. Run af help.`);

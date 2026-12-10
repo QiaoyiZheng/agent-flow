@@ -70,6 +70,11 @@ export interface Member {
   team?: string;
   /** The user disconnected it from its manager (the Channels tab): an independent session since then. */
   detached?: string;
+  /**
+   * Archived (the server's archive.ts): its process stopped and its pane closed; the id of the archive record that
+   * starts it again on its conversation. Its status is "exited" meanwhile; work given to it brings it back first.
+   */
+  archived?: string;
 }
 
 export type TicketStatus = "open" | "working" | "submitted" | "closed";
@@ -193,6 +198,9 @@ export type TeamEvent = (
   /** The user disconnected a member from its manager: it goes on as an independent session; the team lets it be. */
   | E<"member.detached", { name: string }>
   | E<"member.status", { name: string; status: AgentStatus }>
+  /** The member was archived: no pane until it is restored (member.restored), when it gets a new one. */
+  | E<"member.archived", { name: string; archive: string }>
+  | E<"member.restored", { name: string; paneId: string; tabId: string }>
   | E<"ticket.opened", { ticket: Ticket }>
   | E<"ticket.delivered", { id: string }>
   | E<"ticket.delivery_failed", { id: string; error: string }>
@@ -283,6 +291,19 @@ export function applyTeam(s: TeamState, ev: TeamEvent): TeamState {
     case "member.status": {
       const m = s.members[ev.name];
       if (m) m.status = ev.status;
+      break;
+    }
+    case "member.archived": {
+      const m = s.members[ev.name];
+      if (m) Object.assign(m, { archived: ev.archive, status: "exited" });
+      break;
+    }
+    case "member.restored": {
+      const m = s.members[ev.name];
+      if (m) {
+        Object.assign(m, { paneId: ev.paneId, tabId: ev.tabId, status: "idle" });
+        delete m.archived;
+      }
       break;
     }
     case "ticket.opened":

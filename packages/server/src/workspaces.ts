@@ -1584,6 +1584,19 @@ export class Workspaces {
     return out;
   }
 
+  /**
+   * A fresh pane takes over a stopped agent (an archived agent restored, archive.ts): shown as that agent, asleep,
+   * and started on its conversation by wake() or by the first message to it.
+   */
+  async adoptAsleep(rec: SleepRecord) {
+    // a pane made a moment ago (by a team, straight in its backend) is not in the model yet
+    if (!this.model.panes.some((p) => p.id === rec.pane)) await this.changed(splitId(rec.pane).machine);
+    this.pane(rec.pane);
+    this.asleep[rec.pane] = { ...rec };
+    this.saveAsleep();
+    await this.changed(splitId(rec.pane).machine);
+  }
+
   private async forgetAsleep(pane: string) {
     if (!this.asleep[pane]) return;
     delete this.asleep[pane];

@@ -93,6 +93,12 @@ export interface TeamsOptions {
   renotifyMs?: number;
   /** An edit of a team's project context (context.md) goes out once the file has not changed for this long. */
   contextSettleMs?: number;
+  /**
+   * The archive (archive.ts, set by the server once it exists). archive: stop the agent in a pane and close the pane,
+   * keeping what starts it again; restore: give an archived member a pane again (it starts on the first message).
+   */
+  archive?: (pane: string, reason: string) => Promise<unknown>;
+  restore?: (archive: string) => Promise<unknown>;
 }
 
 /** Who is calling, once known: a member or router of a team, a session by its pane (mode 1), or the user. */
@@ -792,6 +798,7 @@ export class Teams {
     if (req.to) {
       member = t.state.members[req.to]!;
       if (!member || member.team) throw new AfError("unknown_member", `no member ${req.to} in this session's team (members: ${Object.keys(t.state.members).join(", ") || "none"})`, 404);
+      await this.unarchive(member);
       if (member.status === "exited") throw new AfError("member_exited", `${req.to} has exited; give the work to a new member`);
       if (req.machine || req.cwd || req.prepare) throw new AfError("existing_member", `${req.to} already works in ${member.cwd}${member.machine ? ` on ${member.machine}` : ""}; --on, --cwd and --prepare are for a new member`);
     } else {
@@ -888,6 +895,7 @@ export class Teams {
     if (name === USER) throw new AfError("bad_name", `"${USER}" is reserved; pick another name`);
     if (!(req.task ?? "").trim()) throw new AfError("empty", "the task is empty (--task or --task-file)");
     const existing = t.state.members[name];
+    if (existing) await this.unarchive(existing);
     if (existing?.status === "exited") throw new AfError("member_exited", `${name} has exited; open the ticket for a new member`);
     if (existing?.team) throw new AfError("is_team", `${name} is a team; use af tell ${name} "..."`);
     const kind = (req.kind ?? existing?.kind ?? "claude") as AgentKind;
@@ -935,11 +943,12 @@ export class Teams {
   }
 
   /** A follow-up for a ticket or member: typed in when the member is free (a team member: its router's queue). */
-  tell(who: Who, ref: string, text: string) {
+  async tell(who: Who, ref: string, text: string) {
     const t = this.managed(who);
     if (!text.trim()) throw new AfError("empty", "nothing to tell");
     const k = this.ticketFor(t, ref);
     const m = t.state.members[k.assignee]!;
+    await this.unarchive(m);
     if (m.team) {
       // a team: its router hears it first thing
       const child = this.active(m.team);
@@ -1788,12 +1797,13 @@ export class Teams {
   }
 
   /** Send a message along a parent channel: to the member (as af tell would), or into its manager's queue. */
-  sendOnChannel(teamId: string, name: string, toChild: boolean, text: string) {
+  async sendOnChannel(teamId: string, name: string, toChild: boolean, text: string) {
     const t = this.teams.get(teamId);
     const m = t?.state.members[name];
     if (!t || !m || m.detached) throw new AfError("unknown_member", `no member ${name} in team ${teamId}`, 404);
     if (!text.trim()) throw new AfError("empty", "nothing to send");
     if (toChild) {
+      await this.unarchive(m);
       if (m.status === "exited") throw new AfError("member_exited", `${name} has exited`);
       const k = currentTicket(t.state, m.name) ?? ticketList(t.state).filter((x) => x.assignee === m.name).at(-1);
       this.queueMessage(t, { member: m.name, kind: "tell", ticket: k?.id, text: `[agent-flow] From the user: ${text.trim()}` });
@@ -1804,10 +1814,94 @@ export class Teams {
     return { to: "its manager's queue" };
   }
 
-  /** Close a member's session: marked first (a member whose pane closes is otherwise reported as exited). */
-  async closeMember(t: Team, m: Member) {
+  /**
+   * Put a member's session away: archived (its pane closes, and work given to it later starts it again on its
+   * conversation), or closed for good when it cannot be archived (its conversation is not known, no archive).
+   * Marked first: a member whose pane closes is otherwise reported as exited.
+   */
+  async closeMember(t: Team, m: Member, reason = "finished its work") {
+    if (this.opts.archive) {
+      try {
+        await this.opts.archive(m.paneId!, reason);
+        return;
+      } catch {}
+    }
     this.setStatus(t, m.name, "exited");
     await this.opts.w.close(m.paneId!).catch(() => {});
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // archived members (archive.ts keeps what starts them again; here: their place in the team)
+
+  /** The live member whose session is in `pane` (not one that stands for a team). */
+  memberAt(pane: string): { team: string; member: string; kind: AgentKind; title?: string } | undefined {
+    for (const t of this.teams.values())
+      for (const m of Object.values(t.state.members))
+        if (m.paneId === pane && m.status !== "exited" && !m.team) return { team: t.id, member: m.name, kind: m.kind, title: ticketList(t.state).filter((k) => k.assignee === m.name).at(-1)?.title };
+    return undefined;
+  }
+
+  /**
+   * Why the session in `pane` cannot be archived: it hands out work that still goes on (its results would have
+   * nowhere to go), or it routes a running team.
+   */
+  archiveBlock(pane: string): string | undefined {
+    for (const t of this.teams.values()) {
+      if (!t.state.meta || t.state.stopped || this.managerPane(t) !== pane) continue;
+      if (t.state.meta.mode === "router") return `it routes team ${t.id}: stop the team first`;
+      const live = Object.values(t.state.members).filter((m) => m.status !== "exited" && !m.detached);
+      if (live.length) return `sessions it started still run (${live.map((m) => m.name).slice(0, 4).join(", ")}): archive or close them first`;
+      if (t.state.queue.some((q) => q.state !== "handled")) return "results wait in its queue";
+    }
+    return undefined;
+  }
+
+  /** The member was archived under `archive`: it has no pane until it is restored. */
+  markArchived(teamId: string, name: string, archive: string) {
+    const t = this.teams.get(teamId);
+    if (t?.state.members[name]) this.emit(t, { type: "member.archived", at: this.now(), name, archive });
+  }
+
+  /** Undo markArchived when the pane could not be closed after all. */
+  unmarkArchived(teamId: string, name: string) {
+    const t = this.teams.get(teamId);
+    const m = t?.state.members[name];
+    if (t && m?.archived && m.paneId && m.tabId) this.emit(t, { type: "member.restored", at: this.now(), name, paneId: m.paneId, tabId: m.tabId });
+  }
+
+  /**
+   * A new tab for an archived member, where its team puts its members (with the member's environment), or
+   * undefined when the team cannot place it (its workspace is closed, its machine away): the archive then finds
+   * another place and calls memberRestored itself.
+   */
+  async placeArchived(teamId: string, name: string, cwd: string): Promise<{ paneId: string; tabId: string } | undefined> {
+    const t = this.teams.get(teamId);
+    const m = t?.state.members[name];
+    if (!t || !m || !t.state.meta) return undefined;
+    try {
+      const host = this.host(m.machine);
+      const ws = (t.state.meta.machine ?? "local") === host.machine ? t.state.meta.workspace : t.state.meta.workspaces?.[host.machine];
+      if (!ws || !this.opts.w.model.workspaces.some((x) => x.id === ws)) return undefined;
+      return await this.tabFor(t, host, name, cwd, await this.env(t, host, m.protocol === "none" ? undefined : name));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The archived member has a pane again. */
+  memberRestored(teamId: string, name: string, place: { paneId: string; tabId: string }) {
+    const t = this.teams.get(teamId);
+    if (!t?.state.members[name]) return;
+    t.gone.delete(name);
+    t.placedAt.set(name, this.clock());
+    this.emit(t, { type: "member.restored", at: this.now(), name, ...place });
+  }
+
+  /** Work for an archived member: it gets a pane again first (its agent starts when the work is typed in). */
+  private async unarchive(m: Member) {
+    if (!m.archived) return;
+    if (!this.opts.restore) throw new AfError("member_archived", `${m.name} is archived and this server cannot restore it`);
+    await this.opts.restore(m.archived);
   }
 
   /**

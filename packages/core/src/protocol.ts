@@ -217,6 +217,32 @@ export interface HerdrModel {
   layouts: Record<string, HLayout>;
 }
 
+/**
+ * An archived agent: its process stopped and its pane closed, so it takes no place in its workspace. Its conversation
+ * can still be read (chat.open with paneId "archive:<id>"), and it comes back on that conversation, in a new tab of
+ * its workspace, when the user restores it or work is given to it.
+ */
+export interface ArchivedAgent {
+  id: string;
+  agent: string;
+  /** What to call it: a team member's name, else its pane's title or its folder. */
+  label: string;
+  /** What it last did (its last ticket's title), when known. */
+  title?: string;
+  cwd: string;
+  machine: string;
+  /** The workspace it was in (it may be closed since), and that workspace's name. */
+  workspace: string;
+  workspaceLabel: string;
+  team?: string;
+  member?: string;
+  at: string;
+  /** Why: "by you", "idle 30 min". */
+  reason: string;
+}
+
+export const ARCHIVE_PREFIX = "archive:";
+
 /** A pane that shows a file, directory, or URL instead of a terminal. Keyed by Herdr pane id. */
 export interface ViewRec {
   paneId: string;
@@ -457,7 +483,7 @@ export type ServerPush =
    * agents it starts for them "<id>-<name>" in Herdr: a pane whose agent is named so was dispatched by a session, and
    * that session deals with its result.
    */
-  | { type: "herdr"; model: HerdrModel; views: Record<string, ViewRec>; queue: Record<string, QueuedMessage[]>; dispatchers?: string[] }
+  | { type: "herdr"; model: HerdrModel; views: Record<string, ViewRec>; queue: Record<string, QueuedMessage[]>; dispatchers?: string[]; archived?: ArchivedAgent[] }
   /** more: earlier conversation exists; it comes as chat.prepend when asked for with chat.more. */
   | { type: "chat.reset"; id: string; source: ChatSource | null; reason?: string; ops: ChatOp[]; more?: boolean }
   | { type: "chat.prepend"; id: string; ops: ChatOp[]; more: boolean }

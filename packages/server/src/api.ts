@@ -22,6 +22,7 @@ import { type TranscriptAccess, makeTranscriptAccess } from "./access.ts";
 import { commandsFor } from "./commands.ts";
 import { prepareFork } from "./fork.ts";
 import { rewindTo, takeBack } from "./rewind.ts";
+import { Archive } from "./archive.ts";
 import { Sleeper } from "./sleep.ts";
 import { type Remote, fileKind, installedApps, openWith } from "./open-with.ts";
 import { changedDocuments, docLabel } from "./doc-watch.ts";
@@ -37,7 +38,11 @@ const repoRootOf = (cwd: string) => {
 };
 const fail = (code: string, message: string, status = 400) => json({ error: { code, message } }, status);
 
-export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, access: TranscriptAccess = makeTranscriptAccess(o, w), sleeper?: Sleeper, handoffs?: Handoffs, channels: Channels = new Channels(w, o, o.opts.home)) {
+export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, access: TranscriptAccess = makeTranscriptAccess(o, w), sleeper?: Sleeper, handoffs?: Handoffs, channels: Channels = new Channels(w, o, o.opts.home), archive?: Archive) {
+  const needArchive = () => {
+    if (!archive) throw new AfError("unavailable", "the archive is not running", 503);
+    return archive;
+  };
   const needSleeper = () => {
     if (!sleeper) throw new AfError("unavailable", "process management is not running", 503);
     return sleeper;
@@ -125,7 +130,7 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
         case "POST /team/max":
           return json(o.setMax(who, String(body.thread ?? ""), Number(body.max)));
         case "POST /team/tell":
-          return json(o.tell(who, String(body.ref ?? ""), String(body.text ?? "")));
+          return json(await o.tell(who, String(body.ref ?? ""), String(body.text ?? "")));
         case "POST /team/answer":
           return json(await o.answer(who, String(body.ref ?? ""), Number(body.option), str(body.text)));
         case "POST /team/reply":
@@ -147,7 +152,7 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
         case "POST /channels/send": {
           const id = String(body.id ?? "");
           const parent = id.match(/^parent:([^:]+):(.+)$/);
-          if (parent) return json(o.sendOnChannel(parent[1]!, parent[2]!, body.toChild !== false, String(body.text ?? "")));
+          if (parent) return json(await o.sendOnChannel(parent[1]!, parent[2]!, body.toChild !== false, String(body.text ?? "")));
           return json(await channels.send(id, String(body.text ?? ""), { to: body.to ? String(body.to) : undefined }));
         }
         case "POST /channels/drop": {
@@ -282,6 +287,17 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
           return json({ ok: true, record: await needSleeper().sleepPane(String(body.pane ?? "")) });
         case "POST /pane/wake":
           return json({ ok: true, woke: await w.wake(String(body.pane ?? "")) });
+        // archived agents: stopped, their panes closed, restored on demand (archive.ts)
+        case "GET /archive":
+          return json({ agents: needArchive().list(), settings: needArchive().settings });
+        case "POST /archive":
+          return json({ ok: true, archived: await needArchive().archive(w.resolvePane(String(body.pane ?? ""), o.memberPanes(who.kind === "member" || who.kind === "router" ? who.team : who.kind === "pane" ? o.directTeamOf(who.pane)?.id : undefined)), str(body.reason) ?? (who.kind === "user" ? "by you" : "by the session that started it")) });
+        case "POST /archive/restore":
+          return json({ ok: true, ...(await needArchive().restore(String(body.ref ?? ""), { start: body.start !== false })) });
+        case "POST /archive/remove":
+          return json({ ok: true, ...needArchive().remove(String(body.ref ?? "")) });
+        case "POST /archive-settings":
+          return json({ settings: needArchive().setSettings(body ?? {}) });
         case "POST /process-settings":
           return json({ settings: needSleeper().setSettings(body ?? {}) });
         case "GET /pane/commands": {
@@ -640,17 +656,25 @@ export function serve(o: Teams, w: Workspaces, opts: { sock: string; port: numbe
   if (opts.sleep !== false) handoffs.start();
   const channels = new Channels(w, o, opts.home);
   w.onRemap((from, to) => channels.remap(from, to));
-  const handler = makeHandler(o, w, opts.backend, access, sleeper, handoffs, channels);
+  // agents put away: finished task and team sessions by themselves (main server only), any agent on request
+  const archive = new Archive(w, o, sleeper, opts.home);
+  o.opts.archive = (pane, reason) => archive.archive(pane, reason);
+  o.opts.restore = (id) => archive.restore(id, { start: false });
+  access.setArchive((id) => archive.source(id));
+  if (opts.sleep !== false) archive.start();
+  const handler = makeHandler(o, w, opts.backend, access, sleeper, handoffs, channels, archive);
   // another route to a machine's Herdr found: documents handed over there keep their panes under that machine
   w.onRemap((from, to) => access.deliveries.remap(from, to));
   if (opts.watchDocs !== false) watchDocuments(w, access);
   watchTakeBacks(w, access);
   const clients = new Set<import("bun").ServerWebSocket<WsData>>();
-  const herdrPush = () => JSON.stringify({ type: "herdr", model: w.model, views: w.views, queue: w.queue, dispatchers: dispatchers() } satisfies ServerPush);
-  w.onChange(() => {
+  const herdrPush = () => JSON.stringify({ type: "herdr", model: w.model, views: w.views, queue: w.queue, dispatchers: dispatchers(), archived: archive.list() } satisfies ServerPush);
+  const pushHerdr = () => {
     const msg = herdrPush();
     for (const c of clients) c.send(msg);
-  });
+  };
+  w.onChange(pushHerdr);
+  archive.onChange(pushHerdr);
   const deliveriesPush = (): ServerPush => ({ type: "deliveries", list: access.deliveries.list.slice(-300), settings: access.deliveries.settings, apps: installedApps() });
   access.deliveries.onChange(() => {
     const msg = JSON.stringify(deliveriesPush());

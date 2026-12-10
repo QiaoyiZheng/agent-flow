@@ -1,6 +1,6 @@
 // Where a pane's transcript is and how to read it: one place for the chat view, the "/" menu and fork.
 
-import type { ChatSource, HPane } from "@af/core";
+import { ARCHIVE_PREFIX, type ChatSource, type HPane } from "@af/core";
 import type { Teams } from "./teams.ts";
 import type { Workspaces } from "./workspaces.ts";
 import { join } from "node:path";
@@ -17,7 +17,15 @@ export type TranscriptResolution = { source: ChatSource } | { reason: string; re
 
 export function makeTranscriptAccess(o: Teams, w: Workspaces, localFs: TranscriptFS = new LocalFS()) {
   const sshFs = new Map<string, SshFS>();
+  /** Archived agents (archive.ts, set once it exists): "archive:<id>" stands for a pane wherever a conversation is read. */
+  let archived: ((id: string) => { source?: ChatSource; machine: string } | undefined) | undefined;
+  const setArchive = (lookup: typeof archived) => void (archived = lookup);
   const fsFor = (paneId: string): { fs: TranscriptFS; remote: boolean } => {
+    // an archived agent has no pane: its machine stands in ("<machine>~x" reaches that machine's connection)
+    if (paneId.startsWith(ARCHIVE_PREFIX)) {
+      const machine = archived?.(paneId)?.machine ?? "local";
+      paneId = machine === "local" ? "x" : `${machine}~x`;
+    }
     const r = w.remoteOf(paneId);
     if (!r) return { fs: localFs, remote: false };
     const key = paneId.split("~")[0]!;
@@ -76,6 +84,12 @@ export function makeTranscriptAccess(o: Teams, w: Workspaces, localFs: Transcrip
 
   const inFlight = new Map<string, { pane: HPane; result: Promise<TranscriptResolution> }>();
   async function resolve(paneId: string): Promise<TranscriptResolution> {
+    if (paneId.startsWith(ARCHIVE_PREFIX)) {
+      const rec = archived?.(paneId);
+      if (!rec) return { reason: "this agent is not in the archive any more" };
+      if (!rec.source || !(await valid(fsFor(paneId).fs, rec.source).catch(() => false))) return { reason: "its conversation file is not there any more" };
+      return { source: rec.source };
+    }
     const pane = w.model.panes.find((item) => item.id === w.canonId(paneId));
     if (!pane) return { reason: "pane is gone" };
     const current = inFlight.get(pane.id);
@@ -101,7 +115,7 @@ export function makeTranscriptAccess(o: Teams, w: Workspaces, localFs: Transcrip
     if ("reason" in r || r.source.pending || !r.source.path) return undefined;
     return peekTranscript(fsFor(paneId).fs, r.source.agent, r.source.path);
   };
-  return { fsFor, resolve, cuts, deliveries, peek };
+  return { fsFor, resolve, cuts, deliveries, peek, setArchive };
 }
 
 export async function sessionForTranscript(fs: TranscriptFS, source: ChatSource) {
