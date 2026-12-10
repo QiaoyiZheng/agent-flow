@@ -425,7 +425,10 @@ export class Daemon {
     let was = "";
     const cell = line.getCell(0)!;
     let end = line.length;
-    while (end > 0 && !(line.getCell(end - 1, cell)?.getChars() ?? "").trim() && !cell.getBgColorMode() && !cell.isInverse()) end--;
+    // cells never written to, and plain spaces, at the end are left out; a no-break space is text (claude's prompt
+    // is "❯" and one of them)
+    const blank = (ch: string) => ch === "" || ch === " ";
+    while (end > 0 && blank(line.getCell(end - 1, cell)?.getChars() ?? "") && !cell.getBgColorMode() && !cell.isInverse()) end--;
     for (let x = 0; x < end; x++) {
       const c = line.getCell(x, cell);
       if (!c || c.getWidth() === 0) continue;
@@ -741,7 +744,11 @@ export class Daemon {
     conn.streams.set(sid, { pane: p, viewer: v });
     if (v.mode === "control") {
       p.controller = v;
+      const resized = p.cols !== Math.floor(v.cols) || p.rows !== Math.floor(v.rows);
       this.resize(p, v.cols, v.rows);
+      // a program redraws for its new size (a shell its prompt, a TUI its screen): the snapshot is taken after that,
+      // so the viewer does not get the old picture and then the redraw on top of it
+      if (resized) await Bun.sleep(120);
     }
     await this.settled(p);
     if (!p.viewers.has(v)) return {};

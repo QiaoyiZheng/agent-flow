@@ -87,6 +87,10 @@ describe("a pane is a shell on a terminal", () => {
     // the colours of a row, each attribute its own sequence
     await call("pane.run", { pane: ws.paneId, command: "clear; printf '\\033[2mdim\\033[0m \\033[1;31mred\\033[0m\\n'" });
     expect(await until(async () => (await call("pane.read", { pane: ws.paneId, ansi: true })).text.includes("\x1b[0m\x1b[2mdim\x1b[0m \x1b[0m\x1b[1m\x1b[31mred\x1b[0m"))).toBe(true);
+    // a no-break space at the end of a row is text, not padding (claude's empty prompt is "❯" and one of them)
+    await call("pane.run", { pane: ws.paneId, command: "clear; printf 'P\\302\\240\\n'" });
+    expect(await until(async () => (await call("pane.read", { pane: ws.paneId, ansi: true })).text.split("\n").includes("P\u00a0"))).toBe(true);
+    expect((await call("pane.read", { pane: ws.paneId })).text.split("\n")).toContain("P\u00a0");
     void d;
   }, 30_000);
 
