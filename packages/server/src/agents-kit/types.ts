@@ -41,6 +41,8 @@ export type ReportedSession = { kind: "path" | "id"; value: string } | undefined
 
 export interface AgentAdapter {
   kind: AgentKind;
+  /** The command that starts it, when it is not its kind's name (antigravity: "agy"). */
+  bin?: string;
 
   // ---- starting
   /** Flags the user gets by default (config.json `args` overrides them). */

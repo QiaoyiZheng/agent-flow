@@ -48,6 +48,7 @@ export interface AfdOptions {
 }
 
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const SHELL_NAME = /^-?(zsh|bash|sh|dash|fish|ksh|tcsh|csh|nu|login)$/;
 
 /** Which agent a pane's foreground processes are, if any agent-flow drives. */
 export function agentOf(foreground: { argv: string[] }[]): AgentKind | undefined {
@@ -346,9 +347,9 @@ export class Afd implements TerminalBackend {
       const fg = (procs.foreground ?? []) as { argv: string[] }[];
       if (!fg.length) return { ok: false, code: "pane_busy", message: "its shell is not ready yet" };
       if (agentOf(fg)) return { ok: false, code: "agent_running", message: `an agent already runs in ${paneId}` };
-      if (fg.some((f) => !/^-?(zsh|bash|sh|dash|fish|ksh|tcsh|csh|nu|login)$/.test((f.argv[0] ?? "").split("/").at(-1)!))) return { ok: false, code: "pane_busy", message: `${fg.at(-1)?.argv[0] ?? "something"} runs in ${paneId}` };
+      if (fg.some((f) => !SHELL_NAME.test((f.argv[0] ?? "").split("/").at(-1)!))) return { ok: false, code: "pane_busy", message: `${fg.at(-1)?.argv[0] ?? "something"} runs in ${paneId}` };
       await this.call("pane.name", { pane: paneId, name });
-      await this.call("pane.run", { pane: paneId, command: [kind, ...args].map(sq).join(" ") });
+      await this.call("pane.run", { pane: paneId, command: [adapterOf(kind)?.bin ?? kind, ...args].map(sq).join(" ") });
       const end = Date.now() + (this.opts.startTimeoutMs ?? 60_000);
       let seen = false;
       for (await Bun.sleep(300); Date.now() < end; await Bun.sleep(250)) {
@@ -393,7 +394,20 @@ export class Afd implements TerminalBackend {
     await this.call("pane.write", { pane: paneId, text });
   }
 
+  /**
+   * Type a command into the pane's shell. Only when a shell is what runs in front: typed into a program, the line's
+   * Enter would answer whatever that program shows (a folder-trust question takes it for "yes"). A pane made a
+   * moment ago is waited for (its shell runs its profile first).
+   */
   async runInPane(paneId: string, command: string) {
+    let front = "";
+    for (const end = Date.now() + 5000; ; await Bun.sleep(150)) {
+      const fg = await this.processes(paneId);
+      const other = fg.find((f) => !SHELL_NAME.test((f.argv[0] ?? "").split("/").at(-1)!));
+      if (fg.length && !other) break;
+      front = other?.argv[0] ?? "its shell is not ready";
+      if (Date.now() > end) throw new HerdrError("pane_busy", `not typed into ${paneId}: ${front} runs there, not a shell at its prompt`);
+    }
     await this.call("pane.run", { pane: paneId, command });
   }
 

@@ -98,6 +98,8 @@ describe("an agent in a pane of afd", () => {
     expect((await afd.startAgent("x", "claude", ws.paneId, [])).ok).toBe(false); // one runs there already
     expect((await afd.processes(ws.paneId)).some((x) => x.argv[0] === "claude-fake")).toBe(true);
 
+    // a command is not typed into a program: its Enter would answer what that program shows
+    expect(afd.runInPane(ws.paneId, "echo no")).rejects.toThrow("claude-fake runs there");
     // by its name: typed, sent; the turn is seen, and its end
     await afd.prompt("t1-writer", "count them");
     const status = async () => (await afd.snapshot()).panes[0]!.agentStatus;
