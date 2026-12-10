@@ -94,8 +94,11 @@ const EXTENSIONS: import("marked").TokenizerAndRendererExtension[] = [
 /** A fenced code block: its language and a Copy button in its corner (copy.ts handles the click). */
 const codeBlock = (text: string, lang?: string, copy = CODE_COPY_BUTTON) => {
   if (lang === "math") return `<div class="math-block">${math(text, true)}</div>`;
+  if (lang?.trim().split(/\s+/, 1)[0]?.toLowerCase() === "mermaid") return renderDiagram(text);
   return `<div class="code-block"><div class="code-bar">${lang ? `<span class="code-lang">${esc(lang)}</span>` : ""}${copy}</div>${highlight(text, lang)}</div>`;
 };
+
+export const renderDiagram = (text: string) => `<div class="mermaid-block"><pre class="plain"><code>${esc(text)}</code></pre></div>`;
 
 // agent output: untrusted, so raw HTML is shown as text
 const marked = new Marked({ gfm: true, breaks: false });
@@ -192,8 +195,6 @@ docMarked.use({
   extensions: EXTENSIONS,
   renderer: {
     code({ text, lang }) {
-      // the diagram's source stays in the code element (an attribute would lose it: the sanitizer drops "-->")
-      if (lang === "mermaid") return `<div class="mermaid-block"><pre class="plain"><code>${esc(text)}</code></pre></div>`;
       return codeBlock(text, lang, ""); // its button is added after sanitizing
     },
     heading({ tokens, depth }) {
@@ -281,24 +282,36 @@ export function renderDoc(src: string, path: string, token: string, machine?: st
 }
 
 let mermaidLib: Promise<typeof import("mermaid").default> | undefined;
+let mermaidQueue = Promise.resolve();
 let mermaidSeq = 0;
 /** Draw the ```mermaid blocks inside `root` (Mermaid loads on first use). */
 export async function drawMermaid(root: HTMLElement) {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>(".mermaid-block:not([data-drawn])"));
   if (!blocks.length) return;
+  for (const block of blocks) block.dataset.drawn = "pending";
   mermaidLib ??= import("mermaid").then((m) => {
-    m.default.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict", fontFamily: "inherit" });
+    m.default.initialize({ startOnLoad: false, suppressErrorRendering: true, theme: "dark", securityLevel: "strict", fontFamily: "inherit" });
     return m.default;
   });
-  const mermaid = await mermaidLib;
-  for (const b of blocks) {
-    b.setAttribute("data-drawn", "1");
-    try {
-      const { svg } = await mermaid.render(`mmd-${++mermaidSeq}`, b.querySelector("code")?.textContent ?? "");
-      b.innerHTML = svg;
-      b.classList.add("drawn");
-    } catch (e) {
-      b.insertAdjacentHTML("beforeend", `<div class="mermaid-err">Could not draw this diagram: ${esc((e as Error).message.split("\n")[0] ?? "")}</div>`);
+  const library = mermaidLib;
+  const render = async () => {
+    for (const block of blocks) {
+      if (!root.contains(block) || !block.isConnected) continue;
+      try {
+        const mermaid = await library;
+        const { svg } = await mermaid.render(`mmd-${++mermaidSeq}`, block.querySelector("code")?.textContent ?? "");
+        if (!root.contains(block) || !block.isConnected) continue;
+        block.innerHTML = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ["foreignObject"], FORBID_TAGS: ["a", "iframe", "form", "input", "object"] });
+        block.classList.add("drawn");
+      } catch (error) {
+        const notice = document.createElement("div");
+        notice.className = "mermaid-err";
+        notice.textContent = `Could not draw this diagram: ${String(error instanceof Error ? error.message : error).split("\n")[0]}`;
+        block.append(notice);
+      }
+      block.dataset.drawn = "1";
     }
-  }
+  };
+  mermaidQueue = mermaidQueue.then(render);
+  await mermaidQueue;
 }

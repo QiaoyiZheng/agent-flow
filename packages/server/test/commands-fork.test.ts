@@ -132,7 +132,7 @@ describe("fork", () => {
     expect(readFileSync(src, "utf8")).toBe(content);
   });
 
-  test("omp: whole conversation, new file named <time>_<id>; codex: codex fork <id>, whole only", async () => {
+  test("omp copies the whole conversation and Codex forks whole conversations or at turn boundaries", async () => {
     const dir = tmp();
     const oldId = "01a19adc-3cae-7000-9310-8329217a306d";
     const src = join(dir, `2026-11-02T06-04-47-150Z_${oldId}.jsonl`);
@@ -144,7 +144,22 @@ describe("fork", () => {
 
     const codex = { agent: "codex" as const, path: "/x/rollout-2026-11-02T14-16-30-01a19ae6-f5c1-7b70-bf1d-6b1cd834650a.jsonl", how: "session" as const };
     expect((await prepareFork(new LocalFS(), codex, undefined)).args).toEqual(["fork", "-c", "check_for_update_on_startup=false", "--no-alt-screen", "01a19ae6-f5c1-7b70-bf1d-6b1cd834650a"]);
-    await expect(prepareFork(new LocalFS(), codex, 100)).rejects.toThrow(/whole conversation/);
+    await expect(prepareFork(new LocalFS(), codex, 100)).rejects.toThrow(/user's messages/);
+    const codexId = "01a19ae6-f5c1-7b70-bf1d-6b1cd834650a";
+    const codexPath = join(dir, `rollout-2026-11-02T14-16-30-${codexId}.jsonl`);
+    const meta = line({ type: "session_meta", payload: { id: codexId } }) + "\n";
+    const user = (text: string) => line({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } }) + "\n";
+    const event = (type: string, turn_id: string) => line({ type: "event_msg", payload: { type, turn_id } }) + "\n";
+    const prevTurn = meta + event("task_started", "one") + user("first") + event("task_complete", "one");
+    const prefix = prevTurn + event("task_started", "two");
+    writeFileSync(codexPath, prefix + user("second") + user("steering"));
+    const source = { ...codex, path: codexPath };
+    const { previousCodexTurn } = await import("../src/transcripts/codex-fork.ts");
+    expect(await previousCodexTurn(new LocalFS(), codexPath, Buffer.byteLength(prefix))).toBe("one");
+    await expect(previousCodexTurn(new LocalFS(), codexPath, Buffer.byteLength(prefix + user("second")))).rejects.toThrow(/turn boundaries/);
+    expect(await previousCodexTurn(new LocalFS(), codexPath, Buffer.byteLength(meta + event("task_started", "one")))).toBeUndefined();
+    const session = { id: "11111111-2222-4333-8444-555555555555", path: "/x/branch.jsonl" };
+    expect(await prepareFork(new LocalFS(), source, Buffer.byteLength(prefix), undefined, [], async () => session)).toMatchObject({ args: ["resume", "-c", "check_for_update_on_startup=false", "--no-alt-screen", session.id], session });
     // the user's codex flags (YOLO by default) go before the session id
     expect((await prepareFork(new LocalFS(), codex, undefined, undefined, ["--dangerously-bypass-approvals-and-sandbox"])).args.slice(-2)).toEqual(["--dangerously-bypass-approvals-and-sandbox", "01a19ae6-f5c1-7b70-bf1d-6b1cd834650a"]);
   });

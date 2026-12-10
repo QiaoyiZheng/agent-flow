@@ -7,7 +7,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState
 import type { ChatBlock, ChatEntry, ChatMeta, ChatOp, ChatSource, Delivery, QueuedMessage } from "@af/core";
 import { TOKEN, api, failed, fileUrl, notify, onChat, onReconnect, openIn, send, useStore } from "./store";
 import { Terminal } from "./Terminal";
-import { onHighlighterReady, renderMarkdown } from "./markdown";
+import { drawMermaid, onHighlighterReady, renderMarkdown } from "./markdown";
 import { copyCodeClick, copyText } from "./copy";
 import { basename } from "./view";
 import { OpenButtons } from "./Viewers";
@@ -367,8 +367,7 @@ export function AgentView({ paneId, agent, status, background, asleep, exited, f
   const { menu, overlay } = useMenu(paneId, status === "blocked");
   // a dialog or notice on screen means the agent waits for the user, whatever Herdr's status says
   const blocked = status === "blocked" || !!menu || !!overlay;
-  // claude and omp can fork at a message; codex forks the whole conversation
-  const forkable = source?.agent === "claude" || source?.agent === "omp";
+  const forkable = !!source && !source.pending;
   const [forking, setForking] = useState(false);
   const fork = (before?: number, prefill?: string) => {
     setForking(true);
@@ -1034,7 +1033,11 @@ function CopyPre({ text, out }: { text: string; out?: boolean }) {
 
 export function Prose({ text, hl }: { text: string; hl: number }) {
   const html = useMemo(() => renderMarkdown(text), [text, hl]);
-  return <div className="c-text md" dangerouslySetInnerHTML={{ __html: html }} />;
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (root.current) void drawMermaid(root.current);
+  }, [html]);
+  return <div ref={root} className="c-text md" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /** Documents the agent handed over in this turn: one line each, with buttons to open it (nothing opens by itself). */

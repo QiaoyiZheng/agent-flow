@@ -6,6 +6,8 @@ import type { LayoutNode } from "@af/core";
 import { DEFAULT_CONFIG } from "../src/agents.ts";
 import { handOver, makeHandler, watchDocuments } from "../src/api.ts";
 import { makeTranscriptAccess } from "../src/access.ts";
+import { ChatBridge } from "../src/transcripts/bridge.ts";
+import { LocalFS } from "../src/transcripts/files.ts";
 import { commitAll, git } from "../src/git.ts";
 import { Teams } from "../src/teams.ts";
 import { Workspaces, workspaceStatus } from "../src/workspaces.ts";
@@ -215,6 +217,54 @@ describe("workspaces: mirror Herdr", () => {
     expect(again.lastAgent(ws.paneId)).toBeUndefined();
     again.stop();
   });
+
+  for (const agent of ["claude", "codex", "omp"] as const) {
+    test(`${agent} exiting before its preview opens keeps the conversation across a server restart`, async () => {
+      const { home, backend, w, ws } = await setup();
+      const id = "01a20000-0000-7000-8000-000000000001";
+      const roots = { claude: join(home, "claude"), codex: join(home, "codex") };
+      const dir = agent === "codex" ? join(roots.codex, "2026", "12", "07") : agent === "claude" ? join(roots.claude, "project") : join(home, "omp");
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, agent === "codex" ? `rollout-2026-12-07T12-00-00-${id}.jsonl` : `${id}.jsonl`);
+      const text = "Saved before the process exited";
+      const lines = {
+        claude: [{ type: "user", message: { role: "user", content: text } }],
+        codex: [{ type: "session_meta", payload: { id, cwd: home, source: "cli" } }, { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } }],
+        omp: [{ type: "session", id, cwd: home }, { type: "message", id: "first", parentId: null, message: { role: "user", content: [{ type: "text", text }] } }],
+      };
+      writeFileSync(path, lines[agent].map((line) => JSON.stringify(line)).join("\n") + "\n");
+      const snapshot = backend.snapshot.bind(backend);
+      backend.snapshot = async () => {
+        const data = await snapshot();
+        const pane = data.panes.find((item) => item.id === ws.paneId)!;
+        if (pane.agent) pane.session = agent === "omp" ? { kind: "path", value: path } : { kind: "id", value: id };
+        return data;
+      };
+      await backend.startAgent("test", agent, ws.paneId, []);
+      await w.refresh();
+      backend.panes.get(ws.paneId)!.agent = undefined;
+      await w.refresh();
+      w.stop();
+
+      const workspaces = new Workspaces({ home, backend, paneEnv: () => ({}) });
+      await workspaces.start(60_000);
+      const teams = new Teams({ home, backend, w: workspaces, sock: "/s", binDir: "/b", protocolDir: "/p", config: DEFAULT_CONFIG });
+      const access = makeTranscriptAccess(teams, workspaces, new LocalFS(roots));
+      const result = await access.resolve(ws.paneId);
+      expect(result).toMatchObject({ source: { agent, path } });
+      const reset = Promise.withResolvers<Extract<import("@af/core").ServerPush, { type: "chat.reset" }>>();
+      const bridge = new ChatBridge({ access, send: (message) => {
+        if (message.type === "chat.reset") reset.resolve(message);
+      } });
+      bridge.handle({ type: "chat.open", id, paneId: ws.paneId });
+      const response = await Promise.race([reset.promise, Bun.sleep(1500).then(() => { throw new Error("preview did not open"); })]);
+      expect(response.source).toMatchObject({ agent, path });
+      expect(response.source?.pending).toBeUndefined();
+      expect(JSON.stringify(response.ops)).toContain(text);
+      bridge.closeAll();
+      workspaces.stop();
+    });
+  }
 });
 
 describe("background work on a remote machine", () => {

@@ -17,6 +17,7 @@ import type { ChatSource } from "@af/core";
 import type { TranscriptFS } from "./transcripts/index.ts";
 import { AfError } from "./errors.ts";
 import { sq } from "./remote.ts";
+import { forkCodexAt, type CodexFork } from "./transcripts/codex-fork.ts";
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
@@ -34,13 +35,16 @@ export interface ForkPlan {
 }
 
 /** Create the forked conversation (if the agent needs a file) and say how to start the agent on it. */
-export async function prepareFork(fs: TranscriptFS, source: ChatSource, before: number | undefined, newId = crypto.randomUUID(), codexExtra: string[] = []): Promise<ForkPlan> {
+export async function prepareFork(fs: TranscriptFS, source: ChatSource, before: number | undefined, newId = crypto.randomUUID(), codexExtra: string[] = [], codexFork: CodexFork = forkCodexAt): Promise<ForkPlan> {
+  if (source.pending) throw new AfError("no_transcript", "the conversation has not been saved yet");
+  if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) throw new AfError("bad_fork_point", "the fork point must be a byte offset");
   if (source.agent === "gemini") return geminiFork(fs, source, before, newId);
   const oldId = sessionIdOf(source);
   if (source.agent === "codex") {
-    if (before !== undefined) throw new AfError("fork_point_unsupported", "codex can only fork the whole conversation");
-    // no update prompt (it would block the new pane); keep scrollback for the UI; codexExtra: the user's flags (YOLO)
-    return { args: ["fork", "-c", "check_for_update_on_startup=false", "--no-alt-screen", ...codexExtra, oldId] };
+    const options = ["-c", "check_for_update_on_startup=false", "--no-alt-screen", ...codexExtra];
+    if (before === undefined) return { args: ["fork", ...options, oldId] };
+    const session = await codexFork(fs, source.path, oldId, before);
+    return session ? { args: ["resume", ...options, session.id], session } : { args: options };
   }
   const dir = dirname(source.path);
   const path =
@@ -48,7 +52,6 @@ export async function prepareFork(fs: TranscriptFS, source: ChatSource, before: 
       ? join(dir, `${newId}.jsonl`)
       : // omp names sessions "<time>_<id>.jsonl"
         join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${newId}.jsonl`);
-  if (before !== undefined && (!Number.isInteger(before) || before < 0)) throw new AfError("bad_fork_point", "the fork point must be a byte offset");
   // omp resumes the branch that ends at the file's last entry: if the copy would end on another branch (the user went
   // back and re-asked before the fork point), add a marker entry that moves the leaf to the fork point's parent
   const leafFix = source.agent === "omp" && before !== undefined ? await ompLeafMarker(fs, source.path, before) : undefined;

@@ -8,7 +8,7 @@
 
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { AGENT_KINDS, type AgentKind, type HLayout, type HMachine, type HPane, type HTab, type HWorkspace, type HerdrModel, type LayoutNode, type QueuedMessage, type ShowRequest, type SplitDirection, type ViewRec, MACHINE_SEP, splitId } from "@af/core";
+import { AGENT_KINDS, type AgentKind, type ChatSource, type HLayout, type HMachine, type HPane, type HTab, type HWorkspace, type HerdrModel, type LayoutNode, type QueuedMessage, type ShowRequest, type SplitDirection, type ViewRec, MACHINE_SEP, splitId } from "@af/core";
 import type { TerminalBackend } from "./herdr.ts";
 import { AfError } from "./errors.ts";
 import { composePrompt, saveLocal, stamp } from "./attachments.ts";
@@ -16,7 +16,8 @@ import { type RemoteMachine, machineKey, sq } from "./remote.ts";
 import { type Menu, type Overlay, keysToChoose, parseMenu, screenOverlay } from "./menu.ts";
 import { REWIND_HINT, STEER_NOW, clearBoxKeys, controlSteps, inputText } from "./controls.ts";
 import { claudeSession, parseRemoteCounts, remoteCheckScript, runningTasks, taskDir } from "./background.ts";
-import { type SleepRecord, dropMissingFiles, keptOptions, resumeArgs, sessionOf } from "./sleep.ts";
+import type { SleepRecord } from "./sleep.ts";
+import { dropMissingFiles, keptOptions, resumeArgs, sessionOf } from "./agent-session.ts";
 import { type Exec, remoteStat } from "./remote-files.ts";
 
 /** What Workspaces needs from a remote connection (RemoteMachine, or a fake in tests). */
@@ -88,6 +89,8 @@ export type KnownAgent = SleepRecord & { shellPid: number; agentPid: number; pan
 export interface LastAgent {
   agent: string;
   path?: string;
+  sessionId?: string;
+  exit?: Pick<HPane, "cwd" | "title" | "session">;
   /** Its Herdr agent name and what it was started with: a message to the exited pane starts it again on these. */
   name?: string;
   args?: string[];
@@ -149,7 +152,7 @@ export class Workspaces {
   /** Panes agent-flow types nothing into for now (its agent is being replaced: handoff.ts). */
   private held = new Set<string>();
   /** Sessions by pane: given at launch (claude --session-id) or reported by claude's SessionStart hook. */
-  sessions: Record<string, { id: string; path?: string }> = {};
+  sessions: Record<string, { id: string; path?: string; agent?: AgentKind }> = {};
   /**
    * Agents stopped for being idle (sleep.ts), by pane: their pane stays and shows them as they were; a prompt starts
    * them again on their conversation (wake). Saved across restarts.
@@ -230,7 +233,7 @@ export class Workspaces {
     const sf = join(opts.home, "sessions.json");
     if (existsSync(sf))
       for (const [k, v] of Object.entries(JSON.parse(readFileSync(sf, "utf8")) as Record<string, unknown>))
-        this.sessions[k] = typeof v === "string" ? { id: v } : (v as { id: string; path?: string });
+        this.sessions[k] = typeof v === "string" ? { id: v } : (v as (typeof this.sessions)[string]);
     this.identityFile = join(opts.home, "machine-ids.json");
     try {
       if (existsSync(this.identityFile)) this.identities = JSON.parse(readFileSync(this.identityFile, "utf8"));
@@ -795,9 +798,10 @@ export class Workspaces {
         }
       if (changed) this.saveStatus(key, since);
       let lastChanged = false;
+      const previous = new Map(m.panes.map((pane) => [pane.id, pane]));
       m.panes = snap.panes.map((x) => {
         const id = p(x.id);
-        const last = this.last[id];
+        let last = this.last[id];
         if (x.agent) {
           // another agent started here: the conversation remembered before it is not what this pane shows any more
           if (last && last.agent !== x.agent) {
@@ -805,6 +809,15 @@ export class Workspaces {
             lastChanged = true;
           }
           return { ...x, machine: key, id, tabId: p(x.tabId), workspaceId: p(x.workspaceId), statusAt: since.get(x.id)?.at, asking: m.asking?.get(id) || undefined, ...(bg.get(x.id) ? { background: bg.get(x.id) } : {}) };
+        }
+        const before = previous.get(id);
+        if (before?.agent && AGENT_KINDS.some((kind) => kind === before.agent)) {
+          last = this.last[id] = {
+            ...(last?.agent === before.agent ? last : { agent: before.agent, at: this.now() }),
+            name: before.agentName ?? last?.name,
+            exit: { cwd: before.cwd, title: before.title, session: before.session ?? x.session },
+          };
+          lastChanged = true;
         }
         return { ...x, machine: key, id, tabId: p(x.tabId), workspaceId: p(x.workspaceId), statusAt: since.get(x.id)?.at, asking: m.asking?.get(id) || undefined, ...(bg.get(x.id) ? { background: bg.get(x.id) } : {}), ...(last ? { lastAgent: last.agent } : {}) };
       });
@@ -1440,19 +1453,32 @@ export class Workspaces {
   }
 
   /** Remember the agent in a pane and its conversation, so the chat view still shows it after the agent exits. */
-  rememberLastAgent(pane: string, agent: string, path?: string, how: { name?: string; args?: string[]; cwd?: string } = {}) {
+  rememberLastAgent(pane: string, agent: string, path?: string, how: { name?: string; args?: string[]; cwd?: string; sessionId?: string } = {}) {
     const id = this.canonId(pane);
     const was = this.last[id];
-    const next: LastAgent = { agent, path, ...(how.name ? { name: how.name } : {}), ...(how.args ? { args: how.args } : {}), ...(how.cwd ? { cwd: how.cwd } : {}), at: this.now() };
-    if (was && was.agent === next.agent && was.path === next.path && was.name === next.name && JSON.stringify(was.args) === JSON.stringify(next.args) && was.cwd === next.cwd) return;
+    const previous = was?.agent === agent ? was : undefined;
+    const next: LastAgent = {
+      agent, path: path ?? previous?.path,
+      sessionId: how.sessionId ?? (path && path !== previous?.path ? undefined : previous?.sessionId),
+      name: how.name ?? previous?.name, args: how.args ?? previous?.args, cwd: how.cwd ?? previous?.cwd,
+      exit: previous?.exit, at: previous?.at ?? this.now(),
+    };
+    if (JSON.stringify(was) === JSON.stringify(next)) return;
     this.last[id] = next;
     writeFileSync(this.lastFile, JSON.stringify(this.last, null, 2));
+  }
+
+  rememberTranscript(pane: HPane, source: ChatSource, sessionId?: string, args?: string[]) {
+    const current = this.model.panes.find((item) => item.id === pane.id);
+    if (!current || current.agent !== pane.agent || current.title !== pane.title || current.session?.value !== pane.session?.value) return false;
+    this.rememberLastAgent(pane.id, source.agent, source.path, { name: pane.agentName, cwd: pane.cwd, sessionId, args });
+    return true;
   }
 
   /** Remember how to start the agent in rec.pane again (sleep.ts calls it while the agent runs). */
   rememberAgent(rec: KnownAgent) {
     if (this.asleep[rec.pane]) return;
-    this.rememberLastAgent(rec.pane, rec.agent, rec.session?.path ?? rec.source?.path, { name: rec.name, args: rec.args, cwd: rec.cwd });
+    this.rememberLastAgent(rec.pane, rec.agent, rec.session?.path ?? rec.source?.path, { name: rec.name, args: rec.args, cwd: rec.cwd, sessionId: rec.session?.id });
     const { source: _s, ...cmp } = rec;
     const was = this.known[rec.pane];
     if (was) {
@@ -1735,7 +1761,7 @@ export class Workspaces {
         const kind = AGENT_KINDS.find((k) => k === rec.agent);
         const session = sessionOf(rec.agent, rec.path && kind ? { agent: kind, path: rec.path, how: "session" } : undefined, undefined);
         // on its conversation; a fresh one when that is not on disk any more (keptOptions: its flags without resume)
-        const args = resumeArgs(rec.agent, rec.args ?? [], session ?? {}) ?? keptOptions(rec.agent, rec.args ?? []);
+        const args = resumeArgs(rec.agent, rec.args ?? [], { ...session, id: rec.sessionId ?? session?.id }) ?? keptOptions(rec.agent, rec.args ?? []);
         if (rec.name) {
           // a named agent (a team member) comes back under its name, as Herdr started it
           let res = await r.backend.startAgent(rec.name, rec.agent as AgentKind, r.raw, args);
@@ -1872,8 +1898,8 @@ export class Workspaces {
     return rec;
   }
 
-  rememberSession(paneId: string, id: string, path?: string) {
-    this.sessions[paneId] = { id, path };
+  rememberSession(paneId: string, id: string, path?: string, agent?: AgentKind) {
+    this.sessions[this.canonId(paneId)] = { id, path, agent };
     writeFileSync(join(this.opts.home, "sessions.json"), JSON.stringify(this.sessions, null, 2));
   }
 

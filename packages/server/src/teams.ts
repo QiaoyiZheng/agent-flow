@@ -57,7 +57,7 @@ import { AfError } from "./errors.ts";
 import type { TerminalBackend } from "./herdr.ts";
 import type { Workspaces } from "./workspaces.ts";
 import type { Menu, Overlay } from "./menu.ts";
-import { type AgentConfig, type Role, launchArgs, plainArgs } from "./agents.ts";
+import { type AgentConfig, type Role, configForHost, launchArgs, newSessionId, plainArgs } from "./agents.ts";
 import { sq } from "./remote.ts";
 import type { PlaybookLibrary } from "./playbooks.ts";
 import { type Host, addWorktree, gitTop, hostOf, hostPathOf } from "./hosts.ts";
@@ -598,7 +598,7 @@ export class Teams {
       branch: a.worktree ? memberBranch(t.id, a.name) : undefined,
       status: "starting",
       addedAt: this.now(),
-      session: a.kind === "claude" ? crypto.randomUUID() : undefined,
+      session: newSessionId(a.kind),
     };
     this.emit(t, { type: "member.added", at: this.now(), member: m });
     // gemini cannot add to its system prompt; a protocol file passed with "@file" needs its folder added to gemini's
@@ -623,7 +623,7 @@ export class Teams {
       const tab = a.pane ?? (await this.tabFor(t, host, a.name, cwd, env));
       this.emit(t, { type: "member.placed", at: this.now(), name: a.name, paneId: tab.paneId, tabId: tab.tabId });
       t.placedAt.set(a.name, this.clock());
-      if (m.session) this.opts.w.rememberSession(tab.paneId, m.session);
+      if (m.session) this.opts.w.rememberSession(tab.paneId, m.session, undefined, a.kind);
       // the protocol where the agent runs (a remote machine gets its own copy, and its codex its own profile)
       let protocolFile = join(t.dir, "protocol", `${a.protocol}.md`);
       let codexProfile: string | undefined;
@@ -638,7 +638,7 @@ export class Teams {
         }
       }
       // claude's SessionStart hook (--settings) is a file on this Mac with this Mac's af: not for other machines
-      const config = host.local ? this.opts.config : { ...this.opts.config, claudeSettings: undefined };
+      const config = configForHost(this.opts.config, host.local);
       const args = () =>
         a.protocol === "none" || typedProtocol ? plainArgs(a.kind, config, m.session) : launchArgs(a.kind, a.protocol as Role, protocolFile, config, m.session, codexProfile);
       const herdr = herdrMemberName(t.id, a.name);

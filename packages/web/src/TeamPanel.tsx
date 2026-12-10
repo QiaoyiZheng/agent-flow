@@ -6,10 +6,10 @@
 // Clicking a box or an arrow shows the ticket below: its task.md, its result.md, and a way to its pane.
 
 import { ChannelsTab } from "./Channels";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { HPane, QueueItem, TeamState, TeamSummary, Ticket } from "@af/core";
 import { paneLook, ticketList, ticketStage } from "@af/core";
-import { renderDoc } from "./markdown";
+import { drawMermaid, renderDoc } from "./markdown";
 import { TOKEN, api, failed, fileUrl } from "./store";
 import { Terminal } from "./Terminal";
 import { ago, basename, clock, kindColor, span, stageLook } from "./view";
@@ -293,9 +293,14 @@ function useText(path: string | undefined, version: unknown) {
 }
 
 function Doc({ path, text }: { path: string; text: string | null | undefined }) {
+  const root = useRef<HTMLDivElement>(null);
+  const html = useMemo(() => text == null ? "" : renderDoc(text, path, TOKEN).html, [path, text]);
+  useEffect(() => {
+    if (root.current) void drawMermaid(root.current);
+  }, [html]);
   if (text === undefined) return <div className="empty">loading…</div>;
   if (text === null) return <div className="empty">not written yet</div>;
-  return <div className="doc ticket-doc" dangerouslySetInnerHTML={{ __html: renderDoc(text, path, TOKEN).html }} />;
+  return <div ref={root} className="doc ticket-doc md" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function TicketDetail({ team: s, ticket: k, teams, panes, onClose, onGoTo, onOpen, onPickTeam }: TeamPanelProps & { ticket: Ticket; onClose: () => void }) {

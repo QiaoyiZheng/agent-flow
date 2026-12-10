@@ -275,7 +275,9 @@ export class Herdr implements TerminalBackend {
         label: p.label ?? undefined,
         title: p.terminal_title_stripped || undefined,
         cwd: p.foreground_cwd ?? p.cwd,
-        session: sessions.get(p.pane_id),
+        session: p.agent_session?.value && p.agent_session.agent === p.agent
+          ? { kind: p.agent_session.kind === "path" ? "path" : "id", value: p.agent_session.value }
+          : sessions.get(p.pane_id),
         scrolled: (p.scroll?.offset_from_bottom ?? 0) > 0 || undefined,
       })),
       layoutSigs: Object.fromEntries(s.layouts.map((l: any) => [l.tab_id, JSON.stringify([l.zoomed, l.panes.map((p: any) => [p.pane_id, p.rect]), l.splits])])),

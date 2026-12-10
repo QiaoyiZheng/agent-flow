@@ -382,9 +382,11 @@ server 每秒看一次 Herdr 的状态，再加上屏幕和对话记录：
 - **"/" 菜单（skill 预览）**：输入框第一个词以 `/`（codex 的 skill 是 `$`）开头时弹出列表：该 agent 的内置命令 + **它这次会话实际加载的 skill**。claude 从对话记录里的 `skill_listing` 附件读（含插件 skill）；codex 从会话里的 "### Available skills" 目录读，插入 `$name`；omp 扫它会读的 skill 目录（`~/.omp/agent/skills`、`~/.claude/skills`、`~/.agents/skills` 和项目里的同名目录）读 SKILL.md 头部，插入 `/skill:name`。内置命令列表取自各 agent 自己的界面文字。前缀匹配优先，其次名字包含、描述包含；下方预览区显示完整描述；Tab / Enter 插入，↑/↓ 选择，Esc 关闭。实测：claude 57 项（35 个 skill），codex 79 项，omp 55 项。
 - **fork**：
   - 状态栏"⑂ Fork"：在旁边开一个新 agent，带上到目前为止的整个对话。
-  - 用户消息上悬停出现"⑂ fork from here"（claude、omp）：新 agent 的历史停在这条消息之前，这条消息放进新 agent 的输入框，可以改了再发（类似 Claude app 的编辑重发）。
-  - 实现：claude 和 omp 复制对话文件到新的 session id（到这条消息所在行的起始字节为止），再 `--resume` 新文件；原对话不动。两个 CLI 都实测过：恢复后只记得分叉点之前的内容。fork 点只放在用户消息前，因为在一轮中间切断会留下没有结果的工具调用（omp 实测会提示）。codex 用 `codex fork <id>`，只能整段 fork。远程 pane 的复制在那台机器上做（`head -c | sed`）。
+  - 在用户消息上选择「fork from here」，新 agent 带上该消息之前的历史，并将该消息填入输入框。Codex 的分叉点是每轮的第一条消息。
+  - Claude、OMP 和 Gemini 在会话所在机器上复制记录，再打开副本。Codex 整段分叉使用 CLI，按轮分叉使用 app-server 的 `thread/fork`。
   - 新 agent 启动时的提示（如 codex 的"信任此文件夹"）在渲染视图里也显示成选项卡片，即使还没有对话记录。
+
+聊天、分叉、休眠恢复和工单监视通过 `access.ts` 查找 pane 的会话。Herdr 提供运行状态和会话线索，AF 保存退出前已经确认的会话。本地和 SSH 文件访问在 `transcripts/files.ts`，会话查找在 `transcripts/resolve.ts`，记录读取和分页在 `transcripts/tail.ts`，CLI 恢复参数在 `agent-session.ts`。
 
 ### 10.2.5 剧本、`$AF_OUT` 和 agent-flow skill（2026-11-03，2026-11-04 改）
 

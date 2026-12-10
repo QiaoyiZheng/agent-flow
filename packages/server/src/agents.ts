@@ -28,10 +28,8 @@ export function writeClaudeSettings(home: string, sock: string, af: string) {
   return file;
 }
 
-/** Flags for claude agents agent-flow starts outside teams (a split in the UI). */
-export function claudeExtraArgs(config: AgentConfig, session: string) {
-  return ["--session-id", session, ...(config.claudeSettings ? ["--settings", config.claudeSettings] : [])];
-}
+export const newSessionId = (kind: AgentKind) => kind === "claude" ? crypto.randomUUID() : undefined;
+export const configForHost = (config: AgentConfig, local: boolean) => local ? config : { ...config, claudeSettings: undefined };
 
 /**
  * Flags for a plain session that works on its own: a mode-1 member (af task). No protocol: it is an ordinary

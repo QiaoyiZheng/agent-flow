@@ -17,7 +17,7 @@ import type { TranscriptAccess } from "./access.ts";
 import { inputText } from "./controls.ts";
 import { AfError } from "./errors.ts";
 import { sq } from "./remote.ts";
-import { agentArgs, agentProcess, keptOptions } from "./sleep.ts";
+import { agentArgs, agentProcess, keptOptions } from "./agent-session.ts";
 import type { Teams } from "./teams.ts";
 import type { Workspaces } from "./workspaces.ts";
 

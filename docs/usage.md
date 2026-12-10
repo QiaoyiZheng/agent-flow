@@ -79,6 +79,7 @@ af team new --playbook humanize-loop --goal "给登录页加验证码"
 ## 打开文件、交付文档
 
 - **打开文件**：pane 的 ＋ → "open a file, folder or page…"。预览顶栏有 Obsidian / VS Code / Open / Finder 按钮。
+- **Mermaid**：聊天回复、工单和 Markdown 文件中的 `mermaid` 代码块会显示为图。也可以直接预览 `.mmd` 和 `.mermaid` 文件。
 - **agent 写完文档会交给你**：`deliver-document` skill 让 agent 执行 `af deliver <文件>`（一轮结束时改过的文档也会自动记录），在聊天视图里那个 agent 的回复下面出现一行，带 Obsidian / VS Code / 默认应用（Open）/ Finder / 旁边预览（Preview）这些按钮，不会自动开查看器 pane，不进"需要你"，也不发通知。⚙ 里可以设成直接打开、按文件类型选应用。
 - 远程机器上的文件只能用 VS Code（Remote-SSH）打开。
 

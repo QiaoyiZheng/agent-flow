@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type DocHeading, drawMermaid, onHighlighterReady, renderDoc } from "./markdown";
+import { type DocHeading, drawMermaid, onHighlighterReady, renderDiagram, renderDoc } from "./markdown";
 import { FileBrowser } from "./Files";
 import { APP_LABEL, TOKEN, api, appsFor, fileUrl, failed, openIn, useStore } from "./store";
 import { copyCodeClick } from "./copy";
@@ -85,6 +85,7 @@ function FileContent({ path, paneId, machine }: { path: string; paneId?: string;
   const isImage = ["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico"].includes(ext);
   const isPdf = ext === "pdf";
   const isMd = ["md", "markdown", "mdx"].includes(ext);
+  const isMermaid = ext === "mmd" || ext === "mermaid";
   // slides, Word, Excel…: no preview here, the app opens them
   const isOffice = /^(pptx?|key|docx?|pages|xlsx?|numbers|od[tps]|rtf|epub|zip|mp4|mov|mp3|wav)$/.test(ext);
   useEffect(() => (isMd ? onHighlighterReady(() => setHl((n) => n + 1)) : undefined), [isMd]);
@@ -112,6 +113,7 @@ function FileContent({ path, paneId, machine }: { path: string; paneId?: string;
     fetch(fileUrl(path, machine))
       .then(async (r) => (r.ok ? r.text() : Promise.reject(new Error((await r.json()).error?.message ?? r.statusText))))
       .then(async (text) => {
+        if (isMermaid) return `<div class="md doc">${renderDiagram(text)}</div>`;
         if (isMd) {
           const d = renderDoc(text, path, TOKEN, machine);
           if (alive) setHeadings(d.headings);
@@ -140,7 +142,7 @@ function FileContent({ path, paneId, machine }: { path: string; paneId?: string;
     return () => {
       alive = false;
     };
-  }, [path, stamp, hl, machine]);
+  }, [path, stamp, hl, machine, isMermaid]);
 
   // diagrams, after the HTML is in place
   useEffect(() => {

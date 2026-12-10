@@ -13,7 +13,7 @@ import { Channels } from "./channels.ts";
 import type { Teams, Who } from "./teams.ts";
 import type { Workspaces } from "./workspaces.ts";
 import { MAX_ATTACHMENT, composePrompt, safeName } from "./attachments.ts";
-import { claudeExtraArgs } from "./agents.ts";
+import { configForHost, newSessionId, plainArgs } from "./agents.ts";
 import type { TerminalBackend } from "./herdr.ts";
 import { TerminalBridge } from "./terminals.ts";
 import { ChatBridge } from "./transcripts/bridge.ts";
@@ -302,7 +302,7 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
           const before = body.before === undefined || body.before === null ? undefined : Number(body.before);
           const plan = await prepareFork(access.fsFor(pane).fs, r.source, before, undefined, o.opts.config.args.codex ?? []);
           const { paneId } = await w.split(pane, body.direction === "down" ? "down" : "right");
-          if (plan.session) w.rememberSession(paneId, plan.session.id, plan.session.path);
+          if (plan.session) w.rememberSession(paneId, plan.session.id, plan.session.path, r.source.agent);
           const route = w.route(paneId);
           const hook = r.source.agent === "claude" && route.local && o.opts.config.claudeSettings ? ["--settings", o.opts.config.claudeSettings] : [];
           const name = `${r.source.agent}-fork-${paneId.replace(/[^a-z0-9]/gi, "").toLowerCase()}`.slice(0, 32);
@@ -381,6 +381,10 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
           );
         case "POST /pane/control": {
           const pane = String(body.pane ?? "");
+          if (body.action === "exit") {
+            if (sleeper) await sleeper.remember(pane, true).catch(() => undefined);
+            await access.resolve(pane).catch(() => undefined);
+          }
           const r = await w.control(pane, String(body.action ?? ""));
           // claude takes its newest message back when Esc stops it before it replied: the UI puts it in its box
           const restored = r.action === "interrupt" ? await takeBack(w, access, pane, { clear: true }).catch(() => undefined) : undefined;
@@ -391,7 +395,7 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
           return json({ ok: true });
         case "POST /session": {
           // from claude's SessionStart hook (af hook claude-session)
-          if (body.pane && body.id) w.rememberSession(String(body.pane), String(body.id), body.path ? String(body.path) : undefined);
+          if (body.pane && body.id) w.rememberSession(String(body.pane), String(body.id), body.path ? String(body.path) : undefined, "claude");
           return json({ ok: true });
         }
         case "GET /shell":
@@ -420,19 +424,10 @@ async function splitAgent(o: Teams, w: Workspaces, pane: string, direction: "rig
   const name = `${kind}-${paneId.replace(/[^a-z0-9]/gi, "").toLowerCase()}`.slice(0, 32);
   // claude takes a session id: agent-flow then knows which conversation file is this pane's. (gemini does too, but
   // restarts with the same arguments after its folder-trust dialog, and then fails on the id: it is found by folder.)
-  const session = kind === "claude" ? crypto.randomUUID() : undefined;
-  if (session) w.rememberSession(paneId, session);
   const route = w.route(paneId);
-  const args =
-    kind === "claude" && session
-      ? route.local
-        ? claudeExtraArgs(o.opts.config, session)
-        : ["--session-id", session]
-      : kind === "codex"
-          ? ["-c", "check_for_update_on_startup=false", "--no-alt-screen", ...(o.opts.config.args.codex ?? [])]
-          : kind === "gemini"
-            ? (o.opts.config.args.gemini ?? [])
-            : [];
+  const session = newSessionId(kind);
+  if (session) w.rememberSession(paneId, session, undefined, kind);
+  const args = plainArgs(kind, configForHost(o.opts.config, route.local), session);
   const r = await route.backend.startAgent(name, kind, route.raw, args);
   await w.refresh();
   return { paneId, agent: name, started: r.ok };
@@ -723,16 +718,9 @@ export function serve(o: Teams, w: Workspaces, opts: { sock: string; port: numbe
           opts.notices.add("warn", `terminal:${paneId}`, `The terminal stream for ${paneId} stopped`, reason);
         }, (paneId) => w.noteTyped(paneId));
         ws.data.chat = new ChatBridge({
-          fsFor: access.fsFor,
+          access,
           send,
-          panes: () => w.model.panes,
-          knownSession: access.known,
-          argv: (p) => w.processArgv(p),
-          pids: (p) => w.processes(p).then((ps) => ps.map((x) => x.pid)),
           cutsFor: (path) => access.cuts.for(path),
-          screen: (p) => w.read(p, 400),
-          remember: (pane, agent, path) => w.rememberLastAgent(pane, agent, path),
-          lastAgent: (pane) => w.lastAgent(pane),
         });
         // a rewind: chat views of that pane read the conversation again
         ws.data.cutsUnsub = access.cuts.onChange((pane) => ws.data.chat?.reload(pane));

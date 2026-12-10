@@ -8,14 +8,14 @@ import { LocalFS, SshFS, type TranscriptFS, codexHead, resolveTranscript, sessio
 import { Cuts } from "./rewind.ts";
 import { Deliveries } from "./deliveries.ts";
 import { peekTranscript } from "./transcripts/peek.ts";
+import { agentArgs, agentProcess, sessionOf } from "./agent-session.ts";
 
 export type TranscriptAccess = ReturnType<typeof makeTranscriptAccess>;
 
 /** Where a pane's conversation is, or why it cannot be told (the chat view then shows the terminal). */
-export type TranscriptResolution = { source: ChatSource } | { reason: string };
+export type TranscriptResolution = { source: ChatSource } | { reason: string; retain?: boolean };
 
-export function makeTranscriptAccess(o: Teams, w: Workspaces) {
-  const localFs = new LocalFS();
+export function makeTranscriptAccess(o: Teams, w: Workspaces, localFs: TranscriptFS = new LocalFS()) {
   const sshFs = new Map<string, SshFS>();
   const fsFor = (paneId: string): { fs: TranscriptFS; remote: boolean } => {
     const r = w.remoteOf(paneId);
@@ -25,47 +25,72 @@ export function makeTranscriptAccess(o: Teams, w: Workspaces) {
     if (!f) sshFs.set(key, (f = new SshFS((cmd, opts) => r.exec(cmd, opts))));
     return { fs: f, remote: true };
   };
-  // the hook's report wins: it follows /clear and resumes
-  const known = (p: string) => w.sessions[p] ?? (o.sessionForPane(p) ? { id: o.sessionForPane(p)! } : undefined);
-  const resolve = async (paneId: string): Promise<TranscriptResolution> => {
+  function known(paneId: string, agent: string | undefined) {
+    const stored = w.sessions[paneId];
+    if (stored && (stored.agent ?? sessionAgent(stored.path) ?? "claude") === agent) return stored;
+    const id = agent === "claude" ? o.sessionForPane(paneId) : undefined;
+    return id ? { id, path: undefined } : undefined;
+  }
+
+  async function valid(fs: TranscriptFS, source: ChatSource) {
+    if (!source.path || source.pending) return false;
+    if (source.agent !== "codex") return fs.exists(source.path);
+    const head = await codexHead(fs, source.path);
+    return !!head && !head.subagent;
+  }
+
+  async function lookup(pane: HPane): Promise<TranscriptResolution> {
+    const { id } = pane;
     const panes = w.model.panes;
-    const pane = panes.find((p: HPane) => p.id === paneId);
-    if (!pane) return { reason: "pane is gone" } as const;
-    // stopped for being idle (sleep.ts): no process to look at; its conversation was found before it was stopped.
-    // A record written while a pane had changed agent can name the other agent's transcript (see codexHead): not used.
-    const asleep = w.asleepRecord(paneId);
-    if (asleep?.source) {
-      const codexFile = !!(await codexHead(fsFor(paneId).fs, asleep.source.path));
-      if (codexFile === (pane.agent === "codex")) return { source: asleep.source };
-    }
-    const kept = known(paneId);
-    // a session kept for the pane may be another agent's (the pane changed agent): not what it shows
-    const k = kept && (!kept.path || !pane.agent || sessionAgent(kept.path) === pane.agent) ? kept : undefined;
-    const fs = fsFor(paneId).fs;
-    // the agent exited (Herdr reports none in the pane now): its conversation as it was, still on disk, still shown —
-    // a terminal alone would be empty after an agent that drew in the alternate screen (codex)
-    const last = !pane.agent ? w.lastAgent(paneId) : undefined;
-    if (last) {
-      // only what was recorded for it then: the session kept for the pane may be another agent's (it changed agent)
-      const r = await resolveTranscript(fs, {
-        pane: { ...pane, agent: last.agent, session: undefined },
-        panes,
-        knownPath: last.path,
-        argv: async () => [],
-        pids: async () => [],
-      });
-      return "source" in r && !r.source.pending ? r : { reason: `${last.agent} exited; its conversation is gone` };
-    }
-    return resolveTranscript(fs, {
-      pane,
+    const fs = fsFor(id).fs;
+    const stopped = w.asleepRecord(id);
+    const last = w.lastAgent(id);
+    const agent = stopped?.agent ?? pane.agent ?? last?.agent;
+    const saved = known(id, agent);
+    if (stopped?.source && stopped.source.agent === agent && await valid(fs, stopped.source)) return { source: stopped.source };
+    const inactive = !!stopped || !pane.agent;
+    const hint = inactive ? last?.exit : undefined;
+    const sourcePane = hint ? { ...pane, ...hint, agent } : { ...pane, agent, session: stopped?.herdrSession ?? pane.session };
+    let processes: ReturnType<Workspaces["processes"]> | undefined;
+    const processList = () => inactive ? Promise.resolve([]) : (processes ??= w.processes(id).catch(() => []));
+    const r = await resolveTranscript(fs, {
+      pane: sourcePane,
       panes,
-      knownSession: k?.id,
-      knownPath: k?.path,
-      argv: () => w.processArgv(paneId).catch(() => []),
-      pids: () => w.processes(paneId).then((ps) => ps.map((x) => x.pid)),
-      screen: () => w.read(paneId, 400),
+      knownSession: stopped?.session?.id ?? saved?.id ?? (inactive ? last?.sessionId : undefined),
+      knownPath: stopped?.session?.path ?? (inactive ? last?.path ?? saved?.path : saved?.path),
+      argv: () => processList().then((ps) => ps.map((proc) => proc.argv)),
+      pids: () => processList().then((ps) => ps.map((proc) => proc.pid)),
+      screen: () => w.read(id, 400),
+      inactive,
     });
-  };
+    if ("reason" in r || r.source.pending) {
+      if (inactive) return { reason: agent ? `${agent} exited; its conversation could not be located` : "no agent in this pane" };
+      return "reason" in r ? { ...r, retain: last?.agent === agent && !!last?.path } : r;
+    }
+    if (!await valid(fs, r.source)) return { reason: "conversation file is unavailable", retain: !inactive && last?.agent === agent };
+    const ref = await sessionForTranscript(fs, r.source);
+    const proc = inactive ? undefined : agentProcess(r.source.agent, await processList());
+    w.rememberTranscript(pane, r.source, ref?.id, proc ? agentArgs(r.source.agent, proc.argv) : undefined);
+    return r;
+  }
+
+  const inFlight = new Map<string, { pane: HPane; result: Promise<TranscriptResolution> }>();
+  async function resolve(paneId: string): Promise<TranscriptResolution> {
+    const pane = w.model.panes.find((item) => item.id === w.canonId(paneId));
+    if (!pane) return { reason: "pane is gone" };
+    const current = inFlight.get(pane.id);
+    if (current?.pane === pane) return current.result;
+    const result = lookup(pane).then((resolution) => {
+      const latest = w.model.panes.find((item) => item.id === pane.id);
+      if (!latest) return { reason: "pane is gone" };
+      if (latest.agent !== pane.agent || latest.asleep !== pane.asleep || latest.session?.value !== pane.session?.value) return resolve(pane.id);
+      return resolution;
+    }).finally(() => {
+      if (inFlight.get(pane.id)?.result === result) inFlight.delete(pane.id);
+    });
+    inFlight.set(pane.id, { pane, result });
+    return result;
+  }
   /** Turns rewound away that the transcript does not show yet (see rewind.ts). */
   const cuts = new Cuts(o.opts.home ? join(o.opts.home, "cuts.json") : undefined);
   /** Documents handed over by agents (af deliver), and how they open. */
@@ -76,5 +101,10 @@ export function makeTranscriptAccess(o: Teams, w: Workspaces) {
     if ("reason" in r || r.source.pending || !r.source.path) return undefined;
     return peekTranscript(fsFor(paneId).fs, r.source.agent, r.source.path);
   };
-  return { fsFor, known, resolve, cuts, deliveries, peek };
+  return { fsFor, resolve, cuts, deliveries, peek };
+}
+
+export async function sessionForTranscript(fs: TranscriptFS, source: ChatSource) {
+  const head = source.agent === "gemini" ? await fs.readFrom(source.path, 0, 64 * 1024).catch(() => undefined) : undefined;
+  return sessionOf(source.agent, source, undefined, head?.data.toString("utf8"));
 }
