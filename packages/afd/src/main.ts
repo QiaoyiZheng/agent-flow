@@ -22,20 +22,9 @@ const alive = (path: string) =>
     s.on("error", () => (clearTimeout(t), res(false)));
   });
 
-export async function main() {
-  if (process.argv.includes("--version")) return console.log(String(AFD_VERSION));
-  const dir = arg("--dir") ?? join(process.env.AF_HOME ?? join(homedir(), ".agent-flow"), "afd");
-  const sock = arg("--sock") ?? join(dir, "afd.sock");
-  mkdirSync(dirname(sock), { recursive: true, mode: 0o700 });
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (await alive(sock)) {
-    console.error(`afd is already running (${sock})`);
-    process.exit(0);
-  }
-  rmSync(sock, { force: true });
-  const daemon = new Daemon(dir);
-  daemon.cleanRun();
-  Bun.listen<{ data: (c: Uint8Array) => void; close: () => void }>({
+/** Serve a daemon on a Unix socket. */
+export function listenOn(daemon: Daemon, sock: string) {
+  return Bun.listen<{ data: (c: Uint8Array) => void; close: () => void }>({
     unix: sock,
     socket: {
       open(s) {
@@ -77,6 +66,22 @@ export async function main() {
       },
     },
   });
+}
+
+export async function main() {
+  if (process.argv.includes("--version")) return console.log(String(AFD_VERSION));
+  const dir = arg("--dir") ?? join(process.env.AF_HOME ?? join(homedir(), ".agent-flow"), "afd");
+  const sock = arg("--sock") ?? join(dir, "afd.sock");
+  mkdirSync(dirname(sock), { recursive: true, mode: 0o700 });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (await alive(sock)) {
+    console.error(`afd is already running (${sock})`);
+    process.exit(0);
+  }
+  rmSync(sock, { force: true });
+  const daemon = new Daemon(dir);
+  daemon.cleanRun();
+  listenOn(daemon, sock);
   chmodSync(sock, 0o600);
   writeFileSync(join(dir, "afd.json"), JSON.stringify({ pid: process.pid, sock, version: AFD_VERSION, startedAt: new Date().toISOString() }));
   console.log(`afd ${AFD_VERSION} listening on ${sock} (pid ${process.pid})`);

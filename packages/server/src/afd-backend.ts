@@ -74,7 +74,7 @@ export class Afd implements TerminalBackend {
   private watchers = new Set<() => void>();
   private last?: AfdSnapshot;
   /** Per pane: the status told last, from which screen, and since when its screen shows it idle. */
-  private status = new Map<string, { seq: number; title?: string; kind: string; status: AgentStatus; idleSince?: number }>();
+  private status = new Map<string, { seq: number; title?: string; kind: string; status: AgentStatus; idleSince?: number; firstInput: number }>();
   private watchTimer?: ReturnType<typeof setInterval>;
 
   constructor(
@@ -217,10 +217,13 @@ export class Afd implements TerminalBackend {
     else if (prev?.status === "working") {
       // idle on screen after working: finished once it has stayed so (a spinner between two frames is not the end)
       idleSince = prev.idleSince ?? now;
-      status = now - idleSince >= (this.opts.settleMs ?? 600) ? "done" : "working";
-      if (status === "done") idleSince = undefined;
+      // "done" is the end of a turn: something was typed into it since it started (what it draws while starting can
+      // look like work)
+      const turn = p.inputSeq > (prev.firstInput ?? p.inputSeq);
+      status = now - idleSince >= (this.opts.settleMs ?? 600) ? (turn ? "done" : "idle") : "working";
+      if (status !== "working") idleSince = undefined;
     } else status = prev?.status === "done" ? "done" : "idle";
-    this.status.set(p.id, { seq: p.seq, title: p.title, kind, status, idleSince });
+    this.status.set(p.id, { seq: p.seq, title: p.title, kind, status, idleSince, firstInput: prev?.firstInput ?? p.inputSeq });
     return status;
   }
 

@@ -124,7 +124,11 @@ export class Daemon {
   private ps?: { at: number; rows: Map<number, ProcRow> };
   private stopping = false;
 
-  constructor(readonly dir: string) {
+  constructor(
+    readonly dir: string,
+    /** The shell of a pane (default: the user's, as a login shell). */
+    private shell: string[] = [process.env.SHELL || "/bin/sh", "-l"],
+  ) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.stateFile = join(dir, "state.json");
     this.snapDir = join(dir, "snap");
@@ -221,7 +225,6 @@ export class Daemon {
   }
 
   private spawnShell(p: Pane) {
-    const shell = process.env.SHELL || "/bin/sh";
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
       // another multiplexer's or another pane's identity is not this pane's
@@ -229,7 +232,7 @@ export class Daemon {
       env[k] = v;
     }
     Object.assign(env, { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "agent-flow", AF_PANE_ID: p.id, HERDR_PANE_ID: p.id }, p.env);
-    const proc = Bun.spawn([shell, "-l"], {
+    const proc = Bun.spawn(this.shell, {
       cwd: existsSync(p.cwd) ? p.cwd : homedir(),
       env,
       terminal: {
@@ -677,9 +680,11 @@ export class Daemon {
     return { tabId, paneId };
   }
 
-  private snapshot() {
+  private async snapshot() {
     const rows = this.procs();
     const panes = [...this.panes.values()];
+    // each screen as of its `seq`: what arrived is parsed before it is read
+    await Promise.all(panes.map((p) => this.settled(p)));
     const fg = new Map(panes.map((p) => [p.id, this.foreground(p, rows)]));
     // where each pane is now: asked again when what runs in front changed, or its screen did
     const ask = panes.filter((p) => {

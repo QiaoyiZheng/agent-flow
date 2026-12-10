@@ -53,8 +53,8 @@ export const claude: AgentAdapter = {
   rewindHint: "Pick the message to go back to, then choose Restore conversation.",
 
   // its title starts with a spinner while it works (braille up to 2.1.227, half-circles since); under its box it
-  // says "esc to interrupt"
-  working: (lines, title) => /^[\u2800-\u28FF\u25D0-\u25D3] /.test(title ?? "") || bottom(lines, 12).some((l) => /esc to interrupt(?:\s|·|$)/.test(l)),
+  // says "esc to interrupt", or its activity line runs ("✻ Cooking… (3s · …)")
+  working: (lines, title) => /^[\u2800-\u28FF\u25D0-\u25D3] /.test(title ?? "") || bottom(lines, 12).some((l) => /^\s*[⏸⏵].*esc to interrupt(?:\s|·|$)/.test(l) || /^\s*[*·✢✳✶✻✽]\s+\S.*…(?:\s+\(\d+[smh](?:\s|·)|\s*$)/.test(l)),
   // "❯" + no-break space + text
   inputText: (lines) => fromBottom(lines, (t) => t.match(/^❯\u00a0(.*)$/)?.[1]?.trim()),
 };
