@@ -15,6 +15,84 @@ export interface HerdrAgentInfo {
 
 export type StartResult = { ok: true } | { ok: false; code: string; message: string };
 
+/** What a live terminal sends to its viewer. */
+export interface TerminalSink {
+  /**
+   * Bytes for the viewer's terminal (base64). `raw`: the pane's own output (after a first `full` snapshot of its
+   * screen and history), so the viewer keeps the scrollback itself; else a drawn screen or a difference to it, and
+   * the backend scrolls.
+   */
+  frame(f: { bytes: string; width: number; height: number; full: boolean; raw?: boolean }): void;
+  /** The stream ended. `error`: by itself, with a failure (not closed by the viewer). */
+  closed(reason?: string, error?: boolean): void;
+}
+
+/** A viewer's hold on a live terminal. */
+export interface TerminalStream {
+  input(text: string): void;
+  resize(cols: number, rows: number): void;
+  scroll(direction: "up" | "down", lines: number): void;
+  close(): void;
+}
+
+/**
+ * A terminal stream that is a subprocess speaking NDJSON (`herdr terminal session control|observe`, here or over
+ * SSH): terminal.frame / terminal.closed out, terminal.input / resize / scroll / release in.
+ */
+export function subprocessTerminal(argv: string[], sink: TerminalSink): TerminalStream {
+  const proc = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const stdin = proc.stdin as import("bun").FileSink;
+  let closed = false;
+  const stderr = new Response(proc.stderr as ReadableStream<Uint8Array>).text();
+  void (async () => {
+    const dec = new TextDecoder();
+    let buf = "";
+    const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
+    for (;;) {
+      const { value: chunk, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(chunk, { stream: true });
+      for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        let r: any;
+        try {
+          r = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (closed) continue;
+        if (r.type === "terminal.frame") sink.frame({ bytes: r.bytes, width: r.width, height: r.height, full: !!r.full });
+        else if (r.type === "terminal.closed") sink.closed(r.reason);
+      }
+    }
+    if (closed) return;
+    closed = true;
+    await proc.exited;
+    const err = (await stderr).trim().split("\n").filter(Boolean).at(-1);
+    const reason = err ? err.replace(/^herdr:\s*/, "") : proc.exitCode ? `exited with ${proc.exitCode}` : "ended";
+    sink.closed(reason, !!(err || proc.exitCode));
+  })();
+  const write = (cmd: object) => {
+    if (closed) return;
+    try {
+      stdin.write(JSON.stringify(cmd) + "\n");
+      stdin.flush();
+    } catch {}
+  };
+  return {
+    input: (text) => write({ type: "terminal.input", text }),
+    resize: (cols, rows) => write({ type: "terminal.resize", cols, rows }),
+    scroll: (direction, lines) => write({ type: "terminal.scroll", direction, lines }),
+    close: () => {
+      if (closed) return;
+      write({ type: "terminal.release" });
+      closed = true;
+      setTimeout(() => proc.kill(), 200);
+    },
+  };
+}
+
 export interface TerminalBackend {
   createWorkspace(label: string, cwd: string, env?: Record<string, string>): Promise<{ workspaceId: string; tabId: string; paneId: string }>;
   renameTab(tabId: string, label: string): Promise<void>;
@@ -35,8 +113,13 @@ export interface TerminalBackend {
   closeTab(tabId: string): Promise<void>;
   closeWorkspace(workspaceId: string, group?: boolean): Promise<void>;
   renameWorkspace(workspaceId: string, label: string): Promise<void>;
-  /** argv for a streaming terminal session (control or observe), used by the WebSocket bridge. */
-  terminalSessionArgv(paneId: string, mode: "control" | "observe", cols: number, rows: number): string[];
+  /** A live view of a pane's terminal: frames go to `sink`; a "control" viewer also types and sizes it. */
+  openTerminal(paneId: string, mode: "control" | "observe", cols: number, rows: number, sink: TerminalSink): TerminalStream;
+  /**
+   * The command the user runs in a terminal to add an SSH machine when that needs their answer (an install to
+   * approve); undefined when the backend never asks.
+   */
+  machineSetupCommand?(target: string, label?: string, session?: string): string;
 
   // layout (Herdr owns workspaces, tabs and split panes; agent-flow shows and edits them)
   snapshot(): Promise<HerdrSnapshot>;
@@ -378,5 +461,15 @@ export class Herdr implements TerminalBackend {
   terminalSessionArgv(paneId: string, mode: "control" | "observe", cols: number, rows: number) {
     if (this.terminalVia) return this.terminalVia(paneId, mode, cols, rows);
     return [this.bin, "terminal", "session", mode, paneId, ...(mode === "control" ? ["--takeover"] : []), "--cols", String(cols), "--rows", String(rows)];
+  }
+
+  openTerminal(paneId: string, mode: "control" | "observe", cols: number, rows: number, sink: TerminalSink): TerminalStream {
+    return subprocessTerminal(this.terminalSessionArgv(paneId, mode, cols, rows), sink);
+  }
+
+  /** Herdr asks before installing itself on a new machine: that needs a real terminal. */
+  machineSetupCommand(target: string, label?: string, session?: string) {
+    const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
+    return ["herdr", "machine", "add", q(target), ...(label ? ["--label", q(label)] : []), ...(session ? ["--remote-session", q(session)] : [])].join(" ");
   }
 }

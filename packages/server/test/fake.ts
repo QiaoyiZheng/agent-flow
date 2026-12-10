@@ -1,5 +1,6 @@
 // An in-memory TerminalBackend with real workspace/tab/split-tree behavior, for tests.
 
+import type { TerminalSink, TerminalStream } from "../src/herdr.ts";
 import type { AgentKind, AgentStatus, HLayout, LayoutNode, SplitDirection } from "@af/core";
 import type { HerdrAgentInfo, HerdrSnapshot, StartResult, TerminalBackend } from "../src/herdr.ts";
 
@@ -144,8 +145,8 @@ export class FakeBackend implements TerminalBackend {
   async paneExists(paneId: string) {
     return this.panes.has(paneId);
   }
-  terminalSessionArgv() {
-    return [];
+  openTerminal(_pane: string, _mode: "control" | "observe", _cols: number, _rows: number, _sink: TerminalSink): TerminalStream {
+    return { input() {}, resize() {}, scroll() {}, close() {} };
   }
   async snapshot(): Promise<HerdrSnapshot> {
     return {

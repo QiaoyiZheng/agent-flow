@@ -250,11 +250,11 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
           await w.removeMachine(String(body.machine ?? ""));
           return json({ ok: true });
         case "POST /machine/setup-in-shell": {
-          // Herdr asks before installing on a new machine; that needs a real terminal: type the command in the persistent shell
+          // the backend asks before installing on a new machine; that needs a real terminal: type the command in the persistent shell
           const target = String(body.target ?? "").trim();
           if (!target || /\s/.test(target) || target.startsWith("-")) throw new AfError("bad_target", "give an SSH target such as myhost or user@host");
-          const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
-          const cmd = ["herdr", "machine", "add", q(target), ...(body.label ? ["--label", q(String(body.label))] : []), ...(body.session ? ["--remote-session", q(String(body.session))] : [])].join(" ");
+          const cmd = backend.machineSetupCommand?.(target, body.label ? String(body.label) : undefined, body.session ? String(body.session) : undefined);
+          if (!cmd) throw new AfError("not_needed", "adding a machine needs no setup in a terminal here");
           const shell = await persistentShell(o.opts.home, backend);
           await backend.runInPane(shell.paneId, cmd);
           return json({ ok: true, command: cmd, pane: shell.paneId });
@@ -731,7 +731,7 @@ export function serve(o: Teams, w: Workspaces, opts: { sock: string; port: numbe
     websocket: {
       open(ws) {
         const send = (m: ServerPush) => ws.send(JSON.stringify(m));
-        ws.data.bridge = new TerminalBridge((p, mode, cols, rows) => w.terminalArgv(p, mode, cols, rows), send, (paneId, reason) => {
+        ws.data.bridge = new TerminalBridge((p, mode, cols, rows, sink) => w.openTerminal(p, mode, cols, rows, sink), send, (paneId, reason) => {
           // ssh exits with 255 when the connection itself broke: check the machine now (its own notice says so)
           const remote = w.remoteOf(paneId);
           if (remote && /\b255\b|connection|broken pipe|closed by remote/i.test(reason)) return void remote.verify?.();

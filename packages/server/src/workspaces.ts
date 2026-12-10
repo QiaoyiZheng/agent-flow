@@ -6,6 +6,7 @@
 // A viewer pane is an ordinary local Herdr pane that runs `af viewer`; the registry here tells the web UI
 // to draw a rich file/web view for it instead.
 
+import type { TerminalSink, TerminalStream } from "./herdr.ts";
 import { adapterFor, adapterOf } from "./agents-kit/index.ts";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -1432,9 +1433,9 @@ export class Workspaces {
     return r.backend.readPane(r.raw, lines);
   }
 
-  terminalArgv(pane: string, mode: "control" | "observe", cols: number, rows: number) {
+  openTerminal(pane: string, mode: "control" | "observe", cols: number, rows: number, sink: TerminalSink): TerminalStream {
     const r = this.route(pane);
-    return r.backend.terminalSessionArgv(r.raw, mode, cols, rows);
+    return r.backend.openTerminal(r.raw, mode, cols, rows, sink);
   }
 
   // -------------------------------------------------------------------------------------------

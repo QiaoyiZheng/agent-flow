@@ -493,7 +493,8 @@ export type ServerPush =
   | { type: "notice"; notice: Notice }
   | { type: "snapshot"; team: string; state: TeamState }
   | { type: "event"; team: string; event: TeamEvent }
-  | { type: "term.frame"; id: string; bytes: string; width: number; height: number; full: boolean }
+  /** raw: the pane's own output after a first full snapshot (the viewer keeps scrollback); else a drawn screen. */
+  | { type: "term.frame"; id: string; bytes: string; width: number; height: number; full: boolean; raw?: boolean }
   | { type: "term.closed"; id: string; reason?: string };
 
 /** Messages the web UI sends to the server over WebSocket. */
