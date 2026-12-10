@@ -294,9 +294,29 @@ server 每秒看一次 Herdr 的状态，再加上屏幕和对话记录：
 | 对话 | 对话文件解析器、怎么找到 pane 的对话（`locate`，没有就用后端报告的路径）、文件是否有效、fork、"/" 菜单 |
 | 读屏幕 | 输入框里打了什么 |
 
+Antigravity（命令 `agy`）是按这套接口加的第五种（2026-12-10，用户改用它代替 gemini CLI）：对话在 `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`，按 `history.jsonl` 认 pane 的对话，`agy --conversation=<id>` 续上；协议作为第一条消息打进去；暂不支持 fork 和回退。界面上新开 agent 不再列 gemini（`NEW_AGENT_KINDS`），已有的 gemini session 照常显示。
+
 **加一种新 agent**：写 `agents-kit/<kind>.ts`，在 `agents-kit/index.ts` 的列表里加一行，在 `@af/core` 的 `AGENT_KINDS` 里加上名字。网页里的 agent 列表（新建、分屏、进程面板）都来自 `AGENT_KINDS`。
 
 还没进适配器的：`menu.ts` 里 omp 和 gemini 的对话框形状、`rewind.ts` 的回退流程、网页 `AgentView.tsx` 里几处按 agent 写的文案。注册表只能在函数里读，不能在模块顶层读（适配器会反过来 import server 的代码）。
+
+### 9.3 afd：自己的终端守护进程（`packages/afd/`，2026-12-10）
+
+`AF_BACKEND=afd`（或 `config.json` 里 `"backend": "afd"`）时 server 不用 Herdr，用 afd。没设时仍用 Herdr。两者实现同一个接口（`herdr.ts` 的 `TerminalBackend`；afd 的客户端是 `server/src/afd-backend.ts`）。
+
+- **afd 只管终端和排布**（workspace → tab → 分屏 pane），不知道 agent、team、界面。每台机器一个，独立于 af server：server 重启，终端和里面跑的东西都在。状态在 `<home>/afd/`（`state.json`、`snap/`、`afd.log`、`afd.sock`）。
+- **每个 pane**：一个 PTY 上的 shell（Bun 自带的 PTY，见 `spikes/s4-pty/RESULT.md`），加一个喂同样字节的 headless xterm。读屏幕、给新查看者的快照、回答程序发来的终端查询（光标位置等）都由它做。
+- **查看者**先拿快照（屏幕、历史、模式），再拿 pane 的原始输出，滚动历史在浏览器里（`term.frame` 带 `raw`）。最后打字的 control 查看者决定终端尺寸；observe 不打字、不改尺寸。
+- **协议**：Unix socket 上按行的 JSON。请求 `{id, m, p}`，回复 `{id, r}` 或 `{id, e}`；流 `{s, t: "data", b}`；变化事件 `{ev: "changed"}`。
+- **afd 重启后**：workspace、tab、pane 和屏幕历史恢复，每个 pane 是新 shell；原来的 agent 由 af 显示成睡眠，发消息就续上（实测）。
+- **哪个 pane 是 agent、什么状态**由 server 判断：前台进程（各适配器的 `isProcess`）、屏幕底部和标题（各适配器的 `working`）、屏幕上的对话框（`menu.ts`）算 blocked；工作之后空闲并稳定 0.6 秒、且启动后有人打过字，才算 done。
+- **往 pane 里打命令**（`runInPane`）只在前台是 shell 时做：打进一个程序里，行尾的回车会回答它屏幕上的问题。
+- **远程机器**：连接时在本机为那台机器的系统编一个单文件 afd（`bun build --compile`，存 `<home>/afd-builds/`），传到 `~/.agent-flow/bin/afd`，脱离 SSH 会话启动，socket 经 SSH 转发回来。版本不同就替换。机器列表存在 `<home>/afd-machines.json`。实测 ds03（Linux x64）。
+- 还没做：afd 版本升级时保住正在跑的终端；鼠标模式、图片；Windows。
+
+### 9.4 模型的增量推送（`core/src/model-patch.ts`，2026-12-10）
+
+网页连上时拿一次完整模型（`herdr`，带 `rev`），之后只拿变化（`herdr.patch`：按实体的 `set` / `order` / `del`，带 `base` 和 `rev`）。`base` 和网页手上的版本对不上，网页就重连取完整模型。应用补丁时没变的实体保持同一个对象，所以网页里 pane 只在自己变了时重画（`Layout.tsx` 的 `PaneView` 用 memo；store 用 `useSel` 按片段订阅）。
 
 ## 10. UI
 
@@ -417,7 +437,7 @@ server 每秒看一次 Herdr 的状态，再加上屏幕和对话记录：
 - 问题预览：claude 在选项右边画预览框，屏幕上只有当前高亮那项的预览；卡片从 claude 自己的对话记录里取每个选项的预览和说明，显示在旁边（窄 pane 时在下方）。
 - codex 没向 Herdr 报告 session 时，按目录找它的 rollout 文件（session_meta 里有 cwd），同目录多个 codex 时用屏幕内容比对，和 claude 一样。
 - 中文 Markdown 里 `**位置：**main.tex` 这类粗体按 CommonMark 不成立，agent 自己的界面却显示为粗体；渲染时按 agent 的写法处理。
-- 侧栏的 workspace 下不再列出 agent（用户要求）。
+- 侧栏的 workspace 下列出活跃的 agent（2026-12-10，用户要求只显示活跃的）：按 提问 > 做完 > 工作中 > 空闲 排序，最多 6 个；睡眠的只计数，归档的在 Archived 里。没选中的 workspace 只列提问和做完的。
 
 ### 10.3 视觉
 

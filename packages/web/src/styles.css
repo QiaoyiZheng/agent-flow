@@ -1015,3 +1015,9 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
 /* a long conversation: replies far off screen are not laid out or painted until they come near (their size is
    remembered once seen, so the scroll bar stays steady) */
 .chat > .c-text.md { content-visibility: auto; contain-intrinsic-size: auto 72px; }
+
+/* a workspace's active agents in the sidebar */
+.tree-row.agent { padding-top: 2px; padding-bottom: 2px; }
+.tree-row.agent .dot { width: 6px; height: 6px; }
+.tree-row.agent:hover .meta { display: inline; }
+.tree-row.agent-more { color: var(--text-3); font-size: 11px; }

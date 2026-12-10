@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { kindColor } from "./view";
 import { ArchivedSection } from "./Archive";
 import type { Attention, HPane, HerdrModel, TeamState, TeamSummary } from "@af/core";
 import { isApproval } from "@af/core";
@@ -223,7 +224,7 @@ export function Sidebar({
                           </RowMenu>
                         </span>
                       </div>
-
+                      <ActiveAgents agents={agents} selected={w.id === selectedWs} onPick={(x) => onSelectPane(x.workspaceId, x.tabId, x.id)} />
                     </div>
                   );
                 })}
@@ -640,5 +641,40 @@ function OpenSettingsMenu({ onClose }: { onClose: () => void }) {
       {choice("document", "Slides, Word, PDF…", ["default", "vscode"])}
       <div className="os-hint">Files on a remote machine open in VS Code (Remote-SSH).</div>
     </div>
+  );
+}
+
+const AGENT_RANK: Record<string, number> = { blocked: 0, done: 1, working: 2, idle: 3 };
+
+/**
+ * A workspace's active agents, the ones that need the user first: asking, finished, working, then idle. Stopped
+ * (asleep) ones are counted, not listed; archived ones are under Archived. A workspace that is not the selected one
+ * lists only those that ask or have finished.
+ */
+function ActiveAgents({ agents, selected, onPick }: { agents: HPane[]; selected: boolean; onPick: (p: HPane) => void }) {
+  const [all, setAll] = useState(false);
+  const rank = (p: HPane) => (p.asking ? 0 : (AGENT_RANK[p.agentStatus] ?? 4));
+  const awake = agents.filter((p) => !p.asleep).sort((a, b) => rank(a) - rank(b) || (b.statusAt ?? "").localeCompare(a.statusAt ?? ""));
+  const asleep = agents.length - awake.length;
+  const wanted = selected ? awake : awake.filter((p) => rank(p) <= 1);
+  const shown = all ? wanted : wanted.slice(0, 6);
+  if (!shown.length && !(selected && asleep)) return null;
+  return (
+    <>
+      {shown.map((p) => (
+        <div key={p.id} className="tree-row agent" onClick={() => onPick(p)} title={`${p.agent} · ${p.asking ? "asking" : p.agentStatus}${p.title ? `\n${p.title}` : ""}`}>
+          <span className={`dot ${p.asking || p.agentStatus === "blocked" ? "blocked-dot" : statusDot(p.agentStatus)}`} />
+          <span className="name">{p.agentName ?? p.title ?? p.agent}</span>
+          <span className="meta" style={{ color: kindColor(p.agent ?? "") }}>
+            {p.agent}
+          </span>
+        </div>
+      ))}
+      {selected && (wanted.length > shown.length || asleep > 0 || all) && (
+        <div className="tree-row agent agent-more" onClick={() => setAll((v) => !v)}>
+          <span className="name">{[wanted.length > shown.length ? `${wanted.length - shown.length} more` : all && wanted.length > 6 ? "show fewer" : "", asleep ? `${asleep} asleep` : ""].filter(Boolean).join(" · ")}</span>
+        </div>
+      )}
+    </>
   );
 }
