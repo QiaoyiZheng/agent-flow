@@ -1,10 +1,11 @@
 // Where a pane's transcript is and how to read it: one place for the chat view, the "/" menu and fork.
 
+import { adapterOf } from "./agents-kit/index.ts";
 import { ARCHIVE_PREFIX, type ChatSource, type HPane } from "@af/core";
 import type { Teams } from "./teams.ts";
 import type { Workspaces } from "./workspaces.ts";
 import { join } from "node:path";
-import { LocalFS, SshFS, type TranscriptFS, codexHead, resolveTranscript, sessionAgent } from "./transcripts/index.ts";
+import { LocalFS, SshFS, type TranscriptFS, resolveTranscript, sessionAgent } from "./transcripts/index.ts";
 import { Cuts } from "./rewind.ts";
 import { Deliveries } from "./deliveries.ts";
 import { peekTranscript } from "./transcripts/peek.ts";
@@ -36,15 +37,15 @@ export function makeTranscriptAccess(o: Teams, w: Workspaces, localFs: Transcrip
   function known(paneId: string, agent: string | undefined) {
     const stored = w.sessions[paneId];
     if (stored && (stored.agent ?? sessionAgent(stored.path) ?? "claude") === agent) return stored;
-    const id = agent === "claude" ? o.sessionForPane(paneId) : undefined;
+    // an agent started with a session id of agent-flow's (a team member's is in its team's record)
+    const id = adapterOf(agent)?.newSessionId ? o.sessionForPane(paneId) : undefined;
     return id ? { id, path: undefined } : undefined;
   }
 
   async function valid(fs: TranscriptFS, source: ChatSource) {
     if (!source.path || source.pending) return false;
-    if (source.agent !== "codex") return fs.exists(source.path);
-    const head = await codexHead(fs, source.path);
-    return !!head && !head.subagent;
+    const check = adapterOf(source.agent)?.validTranscript;
+    return check ? check(fs, source.path) : fs.exists(source.path);
   }
 
   async function lookup(pane: HPane): Promise<TranscriptResolution> {
@@ -119,6 +120,6 @@ export function makeTranscriptAccess(o: Teams, w: Workspaces, localFs: Transcrip
 }
 
 export async function sessionForTranscript(fs: TranscriptFS, source: ChatSource) {
-  const head = source.agent === "gemini" ? await fs.readFrom(source.path, 0, 64 * 1024).catch(() => undefined) : undefined;
+  const head = adapterOf(source.agent)?.sessionInHead ? await fs.readFrom(source.path, 0, 64 * 1024).catch(() => undefined) : undefined;
   return sessionOf(source.agent, source, undefined, head?.data.toString("utf8"));
 }

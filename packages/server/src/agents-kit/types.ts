@@ -3,7 +3,10 @@
 // registry (agents-kit/index.ts) and has no per-agent branches. A new agent is one new file plus one line in the
 // registry.
 
-import type { AgentKind, ChatOp, ChatSource } from "@af/core";
+import type { AgentKind, ChatOp, ChatSource, CommandItem } from "@af/core";
+import type { ForkPlan } from "../fork.ts";
+import type { CodexFork } from "../transcripts/codex-fork.ts";
+import type { TranscriptFS } from "../transcripts/files.ts";
 import type { ParseCtx } from "../transcripts/parse/common.ts";
 
 /** The protocol an agent is started with: a team member (mode 2) or a router. */
@@ -96,7 +99,27 @@ export interface AgentAdapter {
   /** It can schedule work for later (crons, wake-ups, found in its transcript): not stopped while one is pending. */
   schedules?: boolean;
 
+  /** Esc before it replied takes the message back into its own box: agent-flow then moves it into the UI's box. */
+  takesBackOnEsc?: boolean;
+  /** Flags that add agent-flow's hooks to a session started on this machine (a fork), beyond its conversation's. */
+  hookArgs?(config: AgentConfig): string[];
+
   // ---- its conversation
+  /** Under a home folder, where it keeps its conversations (".claude/"): tells whose file a path is. */
+  homeMarker: string;
+  /** Whether a file is a conversation of its own that can be shown (default: it exists). */
+  validTranscript?(fs: TranscriptFS, path: string): Promise<boolean>;
+  /** sessionOf needs the head of the transcript file (its id is written there, not in the file's name). */
+  sessionInHead?: boolean;
+  /** Its screen's questions carry less than its transcript does (option previews): the menu is filled in from it. */
+  menuFromTranscript?: boolean;
+  /**
+   * Fork a conversation (all of it, or up to the byte `before`, where a user message starts): make the new
+   * conversation if the agent needs a file, and say how to start the agent on it.
+   */
+  fork(ctx: { fs: TranscriptFS; source: ChatSource; before?: number; newId: string; extra: string[]; codexFork?: CodexFork }): Promise<ForkPlan>;
+  /** What it offers after "/" (or its own prefix): its built-in commands and the skills this session loaded. */
+  slashCommands(ctx: { fs: TranscriptFS; cwd: string; transcript?: string }): Promise<CommandItem[]>;
   /** One line of its transcript file → chat operations. Unknown lines give none; never throws on a bad line. */
   parse(line: any, ctx: ParseCtx): ChatOp[];
 

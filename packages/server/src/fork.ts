@@ -15,6 +15,7 @@
 import { basename, dirname, join } from "node:path";
 import type { ChatSource } from "@af/core";
 import type { TranscriptFS } from "./transcripts/index.ts";
+import { adapterFor } from "./agents-kit/index.ts";
 import { AfError } from "./errors.ts";
 import { sq } from "./remote.ts";
 import { forkCodexAt, type CodexFork } from "./transcripts/codex-fork.ts";
@@ -34,40 +35,41 @@ export interface ForkPlan {
   session?: { id: string; path: string };
 }
 
-/** Create the forked conversation (if the agent needs a file) and say how to start the agent on it. */
-export async function prepareFork(fs: TranscriptFS, source: ChatSource, before: number | undefined, newId = crypto.randomUUID(), codexExtra: string[] = [], codexFork: CodexFork = forkCodexAt): Promise<ForkPlan> {
+/** Create the forked conversation (if the agent needs a file) and say how to start the agent on it (its adapter's fork). */
+export async function prepareFork(fs: TranscriptFS, source: ChatSource, before: number | undefined, newId = crypto.randomUUID(), extra: string[] = [], codexFork?: CodexFork): Promise<ForkPlan> {
   if (source.pending) throw new AfError("no_transcript", "the conversation has not been saved yet");
   if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) throw new AfError("bad_fork_point", "the fork point must be a byte offset");
-  if (source.agent === "gemini") return geminiFork(fs, source, before, newId);
+  return adapterFor(source.agent).fork({ fs, source, before, newId, extra, codexFork });
+}
+
+/** codex: its own `fork` for a whole conversation; at a turn, a thread forked through its app-server. */
+export async function codexForkPlan(fs: TranscriptFS, source: ChatSource, before: number | undefined, extra: string[], codexFork: CodexFork = forkCodexAt): Promise<ForkPlan> {
   const oldId = sessionIdOf(source);
-  if (source.agent === "codex") {
-    const options = ["-c", "check_for_update_on_startup=false", "--no-alt-screen", ...codexExtra];
-    if (before === undefined) return { args: ["fork", ...options, oldId] };
-    const session = await codexFork(fs, source.path, oldId, before);
-    return session ? { args: ["resume", ...options, session.id], session } : { args: options };
-  }
-  const dir = dirname(source.path);
-  const path =
-    source.agent === "claude"
-      ? join(dir, `${newId}.jsonl`)
-      : // omp names sessions "<time>_<id>.jsonl"
-        join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${newId}.jsonl`);
-  // omp resumes the branch that ends at the file's last entry: if the copy would end on another branch (the user went
-  // back and re-asked before the fork point), add a marker entry that moves the leaf to the fork point's parent
-  const leafFix = source.agent === "omp" && before !== undefined ? await ompLeafMarker(fs, source.path, before) : undefined;
+  const options = ["-c", "check_for_update_on_startup=false", "--no-alt-screen", ...extra];
+  if (before === undefined) return { args: ["fork", ...options, oldId] };
+  const session = await codexFork(fs, source.path, oldId, before);
+  return session ? { args: ["resume", ...options, session.id], session } : { args: options };
+}
+
+/**
+ * Fork by copying the transcript file (all of it, or up to `before`) under a new session id, next to the original.
+ * `name`: the new file's name; `resume`: the arguments that start the agent on it; `tail`: a line to add after the
+ * copy (omp's leaf marker).
+ */
+export async function forkByCopy(fs: TranscriptFS, source: ChatSource, before: number | undefined, newId: string, how: { name: (newId: string) => string; resume: (newId: string, path: string) => string[]; tail?: () => Promise<string | undefined> }): Promise<ForkPlan> {
+  const oldId = sessionIdOf(source);
+  const path = join(dirname(source.path), how.name(newId));
+  const tail = await how.tail?.();
   await fs.copyPrefix(source.path, path, before, oldId, newId);
-  if (leafFix) {
-    const ok = await fs.sh(`printf '%s\\n' ${sq(leafFix)} >> ${sq(path)} && echo ok`);
+  if (tail) {
+    const ok = await fs.sh(`printf '%s\\n' ${sq(tail)} >> ${sq(path)} && echo ok`);
     if (ok.trim() !== "ok") throw new AfError("fork_failed", "could not finish the forked conversation");
   }
-  return {
-    args: source.agent === "claude" ? ["--resume", newId] : [`--resume=${path}`],
-    session: { id: newId, path },
-  };
+  return { args: how.resume(newId, path), session: { id: newId, path } };
 }
 
 /** Gemini names its files by the first 8 characters of the session id; the whole id is in the first line. */
-async function geminiFork(fs: TranscriptFS, source: ChatSource, before: number | undefined, newId: string): Promise<ForkPlan> {
+export async function geminiFork(fs: TranscriptFS, source: ChatSource, before: number | undefined, newId: string): Promise<ForkPlan> {
   const head = await lineFrom(fs, source.path, 0);
   const oldId = typeof head?.sessionId === "string" ? head.sessionId : undefined;
   if (!oldId || !UUID.test(oldId)) throw new AfError("no_session_id", `cannot tell the session id from ${basename(source.path)}`);

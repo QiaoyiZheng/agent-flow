@@ -2,6 +2,8 @@ import { basename, dirname } from "node:path";
 import { geminiInputRows } from "../menu.ts";
 import { UUID, plain } from "./screen.ts";
 import { parseGemini } from "../transcripts/parse/gemini.ts";
+import { BUILTIN, geminiCommands, geminiSkills } from "../commands.ts";
+import { geminiFork } from "../fork.ts";
 import type { AgentAdapter } from "./types.ts";
 
 /** What gemini shows in its empty box (normal, shell mode, vim mode, voice mode). */
@@ -55,7 +57,15 @@ export const gemini: AgentAdapter = {
   // (0.66) Enter while it works queues the message ("Queued (press ↑ to edit):") until the turn ends; no key sends it sooner
   steerNow: { waiting: /Queued \(press ↑ to edit\):/, keys: [] },
   submitCheck: true,
+  homeMarker: ".gemini/",
+  sessionInHead: true,
   parse: parseGemini,
+  fork: ({ fs, source, before, newId }) => geminiFork(fs, source, before, newId),
+  // its custom commands and skills; it keeps a built-in's name for the built-in (the other one is renamed)
+  slashCommands: async ({ fs, cwd }) => {
+    const mine = [...(await geminiCommands(fs, cwd)), ...(await geminiSkills(fs, cwd))].filter((s) => !BUILTIN.gemini.some((b) => b.insert === s.insert));
+    return [...BUILTIN.gemini, ...mine];
+  },
   rewindHint: "↑/↓ to the message to go back to, Enter, then choose Rewind conversation. Esc to cancel.",
 
   // " > " + text between ▄▄▄ and ▀▀▀ rows; its placeholder is drawn gray after the cursor

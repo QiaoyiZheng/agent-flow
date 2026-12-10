@@ -1,6 +1,8 @@
 import { basename } from "node:path";
 import { ESC_ESC, fromBottom } from "./screen.ts";
 import { parseClaude } from "../transcripts/parse/claude.ts";
+import { BUILTIN, claudeSkills, transcriptHead, withBuiltins } from "../commands.ts";
+import { forkByCopy } from "../fork.ts";
 import type { AgentAdapter } from "./types.ts";
 
 export const claude: AgentAdapter = {
@@ -36,7 +38,16 @@ export const claude: AgentAdapter = {
   steerNow: { waiting: /to send now/i, keys: ["ctrl+enter"] },
   backgroundTasks: true,
   schedules: true,
+  takesBackOnEsc: true,
+  // the hook is a file on this machine with this machine's af
+  hookArgs: (config) => (config.claudeSettings ? ["--settings", config.claudeSettings] : []),
+
+  homeMarker: ".claude/",
+  menuFromTranscript: true,
   parse: parseClaude,
+  fork: ({ fs, source, before, newId }) => forkByCopy(fs, source, before, newId, { name: (id) => `${id}.jsonl`, resume: (id) => ["--resume", id] }),
+  // skills: `skill_listing` attachments in its transcript (includes plugin skills)
+  slashCommands: async ({ fs, transcript }) => withBuiltins(BUILTIN.claude, transcript ? claudeSkills(await transcriptHead(fs, transcript)) : []),
   rewindHint: "Pick the message to go back to, then choose Restore conversation.",
 
   // "❯" + no-break space + text

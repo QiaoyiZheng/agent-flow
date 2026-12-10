@@ -1,5 +1,6 @@
 import type { ChatSource, HPane } from "@af/core";
-import { type Agent, PARSERS } from "./parse.ts";
+import { adapters } from "../agents-kit/index.ts";
+import { type Agent, isAgent, parserOf } from "./parse.ts";
 import { type TranscriptFS, type GeminiSession, attachedJob, codexIdOf, codexSubagentHead, codexTitleName } from "./files.ts";
 
 export interface ResolveInput {
@@ -18,7 +19,6 @@ export interface ResolveInput {
   inactive?: boolean;
 }
 
-const isAgent = (a: string | undefined): a is Agent => !!a && Object.hasOwn(PARSERS, a);
 
 /** Text compared between a screen and a transcript: no whitespace, markdown marks, or bullets. */
 export const norm = (t: string) => t.replace(/[\s*_`#>|$\\~•●⏺❯›⎿✦]+/g, "").toLowerCase();
@@ -46,7 +46,7 @@ async function transcriptText(fs: TranscriptFS, path: string, agent: Agent) {
   const parts: string[] = [];
   for (const l of r.data.toString("utf8").split("\n")) {
     try {
-      for (const op of PARSERS[agent](JSON.parse(l), ctx))
+      for (const op of parserOf(agent)(JSON.parse(l), ctx))
         if (op.op === "add") {
           const b = op.entry.block;
           parts.push(b.kind === "tool" ? `${b.name}(${b.summary}` : "text" in b ? b.text : "");
@@ -289,8 +289,7 @@ export async function codexHead(fs: TranscriptFS, path: string): Promise<{ cwd?:
  * The agent a transcript path belongs to, from where that agent keeps its transcripts: a pane can change agent, and
  * the session kept for it then names another agent's file ("New conversation" for a codex whose pane ran claude).
  */
-export const sessionAgent = (path: string | undefined) =>
-  path?.includes("/.claude/") ? "claude" : path?.includes("/.codex/") ? "codex" : path?.includes("/.omp/") ? "omp" : path?.includes("/.gemini/") ? "gemini" : undefined;
+export const sessionAgent = (path: string | undefined): Agent | undefined => (path ? (adapters().find((a) => path.includes(`/${a.homeMarker}`))?.kind as Agent | undefined) : undefined);
 
 /** The same folder, or one inside the other (macOS shows /tmp as /private/tmp). */
 const sameFolder = (a: string, b: string) => {

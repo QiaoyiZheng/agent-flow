@@ -35,7 +35,10 @@ export function plainArgs(kind: AgentKind, config: AgentConfig, session?: string
 
 /** Each agent's default flags (its adapter's). Override in ~/.agent-flow/config.json: {"args": {"codex": []}}. */
 export const DEFAULT_CONFIG: AgentConfig = {
-  args: Object.fromEntries(adapters().filter((a) => a.defaultArgs).map((a) => [a.kind, a.defaultArgs!])),
+  // read when used, not while modules load (the registry may not be ready then)
+  get args() {
+    return Object.fromEntries(adapters().filter((a) => a.defaultArgs).map((a) => [a.kind, a.defaultArgs!]));
+  },
 };
 
 export function loadConfig(home: string): AgentConfig {

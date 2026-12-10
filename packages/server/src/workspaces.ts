@@ -15,7 +15,7 @@ import { AfError } from "./errors.ts";
 import { composePrompt, saveLocal, stamp } from "./attachments.ts";
 import { type RemoteMachine, machineKey, sq } from "./remote.ts";
 import { type Menu, type Overlay, keysToChoose, parseMenu, screenOverlay } from "./menu.ts";
-import { REWIND_HINT, STEER_NOW, clearBoxKeys, controlSteps, inputText } from "./controls.ts";
+import { clearBoxKeys, controlSteps, inputText } from "./controls.ts";
 import { claudeSession, parseRemoteCounts, remoteCheckScript, runningTasks, taskDir } from "./background.ts";
 import type { SleepRecord } from "./sleep.ts";
 import { dropMissingFiles, keptOptions, resumeArgs, sessionOf } from "./agent-session.ts";
@@ -1088,14 +1088,14 @@ export class Workspaces {
 
 
   /**
-   * Send a message into the agent's running turn now, as its own "send now" does (see STEER_NOW): type it with
+   * Send a message into the agent's running turn now, as its own "send now" does (its adapter's steerNow): type it with
    * Enter, then, when the agent shows it waiting, press its send-now key. An agent that was not working just gets
    * the message.
    */
   async steerNow(pane: string, text: string) {
     const p = this.pane(pane);
     await this.prompt(pane, text, true);
-    const how = STEER_NOW[p.agent ?? ""];
+    const how = adapterOf(p.agent)?.steerNow;
     if (!how) return { sentNow: true };
     const r = this.route(pane);
     for (let i = 0; i < (this.opts.steerPolls ?? 20); i++) {
@@ -1314,7 +1314,7 @@ export class Workspaces {
     }
     // a rewind picker or an exit changes the screen: look again soon
     this.lastJson = "";
-    return { action, agent: p.agent, hint: action === "rewind" ? REWIND_HINT[p.agent ?? ""] : undefined };
+    return { action, agent: p.agent, hint: action === "rewind" ? adapterOf(p.agent)?.rewindHint : undefined };
   }
 
   async sendKeys(pane: string, keys: string[]) {

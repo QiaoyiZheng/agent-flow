@@ -1,4 +1,6 @@
-// The registry of agent adapters. To support a new agent: write agents-kit/<kind>.ts (an AgentAdapter), add it
+// The registry of agent adapters. Read it inside functions only, never at a module's top level: the adapters import
+// server code (transcripts, fork, commands) that imports this file back, so it may still be loading then.
+// To support a new agent: write agents-kit/<kind>.ts (an AgentAdapter), add it
 // here, and add its kind to AGENT_KINDS in @af/core.
 
 import type { AgentKind } from "@af/core";

@@ -23,7 +23,7 @@
 // first Esc stops the turn instead, so /rewind is typed. Exit: two Ctrl+C within 3 s on an empty box (Ctrl+D Ctrl+D
 // too); during a turn the first one stops it.
 
-import { type ControlAction, type ControlStep, CONTROL_ACTIONS, adapterOf, adapters } from "./agents-kit/index.ts";
+import { type ControlAction, type ControlStep, CONTROL_ACTIONS, adapterOf } from "./agents-kit/index.ts";
 import { AfError } from "./errors.ts";
 
 export { CONTROL_ACTIONS };
@@ -50,22 +50,3 @@ export function controlSteps(agent: string | undefined, action: string): Control
   if (!a) throw new AfError("no_agent", agent ? `controls for ${agent} are not known` : "this pane has no agent");
   return a.controls[action as ControlAction];
 }
-
-/**
- * Steering: getting a message into the agent's running turn now. Enter while it works does different things
- * (checked live, claude 2.1.318, codex 0.162.1, omp 18.2.3):
- *   claude   queues it ("ctrl+enter to send now" under the box); Ctrl+Enter sends it now: a running command
- *            moves to the background and the message is answered at once
- *   codex    takes it into the turn, or, while a tool call runs, holds it ("Messages to be submitted after next
- *            tool call (press esc to interrupt and send immediately)"); Esc then sends it now. Esc with
- *            nothing held stops the turn, so it is pressed only while that line is on screen.
- *   omp      sends it now (a running command moves to the background)
- *   gemini   (0.66) queues it ("Queued (press ↑ to edit):" above the box) and sends it when the turn ends; no key
- *            sends it sooner (Esc stops the turn and puts the queued text back in the box). With the experimental
- *            setting experimental.modelSteering on, Enter instead hands it to the running turn as a hint.
- * After typing the message and Enter: wait for `waiting` on screen, then press `keys` (none: the agent holds it).
- */
-export const STEER_NOW: Record<string, { waiting: RegExp; keys: string[] } | undefined> = Object.fromEntries(adapters().map((a) => [a.kind, a.steerNow]));
-
-/** What the rewind picker of each agent needs from the user next, for the hint the UI shows. */
-export const REWIND_HINT: Record<string, string> = Object.fromEntries(adapters().map((a) => [a.kind, a.rewindHint]));

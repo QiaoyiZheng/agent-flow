@@ -1,6 +1,8 @@
 import { basename } from "node:path";
 import { fromBottom, plain } from "./screen.ts";
 import { parseOmp } from "../transcripts/parse/omp.ts";
+import { BUILTIN, ompSkills, withBuiltins } from "../commands.ts";
+import { forkByCopy, ompLeafMarker } from "../fork.ts";
 import type { AgentAdapter } from "./types.ts";
 
 export const omp: AgentAdapter = {
@@ -28,7 +30,19 @@ export const omp: AgentAdapter = {
     exit: [{ keys: ["ctrl+c"] }, { wait: 150 }, { keys: ["ctrl+d"] }],
   },
   // Enter while it works sends the message now (a running command moves to the background): no steerNow
+  homeMarker: ".omp/",
   parse: parseOmp,
+  // omp names sessions "<time>_<id>.jsonl". It resumes the branch that ends at the file's last entry: if the copy
+  // would end on another branch (the user went back and re-asked before the fork point), a marker entry moves the
+  // leaf to the fork point's parent
+  fork: ({ fs, source, before, newId }) =>
+    forkByCopy(fs, source, before, newId, {
+      name: (id) => `${new Date().toISOString().replace(/[:.]/g, "-")}_${id}.jsonl`,
+      resume: (_id, path) => [`--resume=${path}`],
+      tail: async () => (before !== undefined ? ompLeafMarker(fs, source.path, before) : undefined),
+    }),
+  // skills: SKILL.md files in the folders it discovers, invoked as /skill:name
+  slashCommands: async ({ fs, cwd }) => withBuiltins(BUILTIN.omp, await ompSkills(fs, cwd)),
   rewindHint: "↑/↓ to the point to go back to, Enter to rewind, Esc to cancel.",
 
   // "╰─ " + text, plus a dim gray completion hint after the cursor, which is left out

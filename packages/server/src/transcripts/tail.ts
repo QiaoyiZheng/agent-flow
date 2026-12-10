@@ -1,5 +1,5 @@
 import type { ChatOp, ChatSource } from "@af/core";
-import { type Agent, PARSERS, type ParseCtx } from "./parse.ts";
+import { type Agent, parserOf, type ParseCtx } from "./parse.ts";
 import type { TranscriptFS } from "./files.ts";
 
 /** Load at most this much of a transcript when opening it; older history is skipped. */
@@ -88,7 +88,7 @@ export async function chatImage(id: string): Promise<{ type: string; bytes: Buff
   const line = r.data.subarray(0, nl < 0 ? r.data.length : nl).toString("utf8");
   let ops: ChatOp[];
   try {
-    ops = PARSERS[ref.agent](JSON.parse(line), { n: 0 });
+    ops = parserOf(ref.agent)(JSON.parse(line), { n: 0 });
   } catch {
     return undefined;
   }
@@ -176,7 +176,7 @@ export class TranscriptTail {
     if (!buf) return [];
     const own = path === this.source.path;
     const cuts = own ? this.cuts() : [];
-    const parse = PARSERS[this.source.agent];
+    const parse = parserOf(this.source.agent);
     const ops: ChatOp[] = [];
     for (let pos = 0; pos < buf.length; ) {
       let nl = buf.indexOf(10, pos);

@@ -9,12 +9,13 @@
 //           ~/.gemini/commands and <project>/.gemini/commands (commands/git/commit.toml is /git:commit)
 
 import type { CommandItem } from "@af/core";
+import { adapterOf } from "./agents-kit/index.ts";
 import { sq } from "./remote.ts";
 import type { TranscriptFS } from "./transcripts/index.ts";
 
 const cmd = (name: string, description: string): CommandItem => ({ name, insert: `/${name}`, description, kind: "command" });
 
-const BUILTIN: Record<"claude" | "codex" | "omp" | "gemini", CommandItem[]> = {
+export const BUILTIN: Record<"claude" | "codex" | "omp" | "gemini", CommandItem[]> = {
   // Claude Code 2.1.317 ("/cost" and "/stats" are aliases of /usage; /agents was removed)
   claude: [
     cmd("help", "Show help and available commands"),
@@ -272,18 +273,16 @@ export async function geminiCommands(fs: TranscriptFS, cwd: string): Promise<Com
   return [...byName.values()];
 }
 
+/** Built-in commands, then skills; a skill with a built-in's name (claude's /init, /review) is the same thing: one entry. */
+export const withBuiltins = (builtins: CommandItem[], skills: CommandItem[]) => [...builtins.filter((c) => !skills.some((s) => s.insert === c.insert)), ...skills];
+
+/** The first part of a transcript, where an agent's session lists the skills it loaded. */
+export async function transcriptHead(fs: TranscriptFS, transcript: string | undefined) {
+  if (!transcript) return "";
+  const head = await fs.readFrom(transcript, 0, 3 * 1024 * 1024);
+  return head?.data.toString("utf8") ?? "";
+}
+
 export async function commandsFor(agent: string, fs: TranscriptFS, transcript: string | undefined, cwd: string): Promise<CommandItem[]> {
-  if (agent !== "claude" && agent !== "codex" && agent !== "omp" && agent !== "gemini") return [];
-  let skills: CommandItem[] = [];
-  if (agent === "omp") skills = await ompSkills(fs, cwd);
-  // gemini keeps a built-in's name for the built-in (the other one is renamed)
-  else if (agent === "gemini") skills = [...(await geminiCommands(fs, cwd)), ...(await geminiSkills(fs, cwd))].filter((s) => !BUILTIN.gemini.some((b) => b.insert === s.insert));
-  else if (transcript) {
-    const head = await fs.readFrom(transcript, 0, 3 * 1024 * 1024);
-    const text = head?.data.toString("utf8") ?? "";
-    skills = agent === "claude" ? claudeSkills(text) : codexSkills(text);
-  }
-  // a skill with a built-in's name (claude's /init, /review) is the same thing: keep one entry
-  const builtins = BUILTIN[agent].filter((c) => !skills.some((s) => s.insert === c.insert));
-  return [...builtins, ...skills];
+  return (await adapterOf(agent)?.slashCommands({ fs, cwd, transcript })) ?? [];
 }

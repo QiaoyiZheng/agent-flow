@@ -1,6 +1,7 @@
 // HTTP API. The same routes are served on the Unix socket (for the af CLI and agents) and on
 // 127.0.0.1 (for the web UI, behind a token). WebSocket pushes run events and terminal frames.
 
+import { adapterOf } from "./agents-kit/index.ts";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import type { AgentKind, ClientPush, ServerPush, ShowRequest } from "@af/core";
@@ -316,11 +317,11 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
           const r = await access.resolve(pane);
           if ("reason" in r) throw new AfError("no_transcript", `cannot fork: ${r.reason}`);
           const before = body.before === undefined || body.before === null ? undefined : Number(body.before);
-          const plan = await prepareFork(access.fsFor(pane).fs, r.source, before, undefined, o.opts.config.args.codex ?? []);
+          const plan = await prepareFork(access.fsFor(pane).fs, r.source, before, undefined, o.opts.config.args[r.source.agent] ?? []);
           const { paneId } = await w.split(pane, body.direction === "down" ? "down" : "right");
           if (plan.session) w.rememberSession(paneId, plan.session.id, plan.session.path, r.source.agent);
           const route = w.route(paneId);
-          const hook = r.source.agent === "claude" && route.local && o.opts.config.claudeSettings ? ["--settings", o.opts.config.claudeSettings] : [];
+          const hook = route.local ? (adapterOf(r.source.agent)?.hookArgs?.(o.opts.config) ?? []) : [];
           const name = `${r.source.agent}-fork-${paneId.replace(/[^a-z0-9]/gi, "").toLowerCase()}`.slice(0, 32);
           const started = await route.backend.startAgent(name, r.source.agent, route.raw, [...plan.args, ...hook]);
           await w.refresh();
@@ -330,7 +331,7 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
           const pane = String(body.pane ?? "");
           const st = await w.screenState(pane);
           let menu = st.menu;
-          if (menu && w.model.panes.find((p) => p.id === pane)?.agent === "claude") {
+          if (menu && adapterOf(w.model.panes.find((p) => p.id === pane)?.agent)?.menuFromTranscript) {
             const r = await access.resolve(pane).catch(() => undefined);
             if (r && "source" in r) {
               const fs = access.fsFor(pane).fs;
@@ -572,7 +573,7 @@ export function watchDocuments(w: Workspaces, access: TranscriptAccess) {
  */
 export function watchTakeBacks(w: Workspaces, access: TranscriptAccess) {
   return w.onTurnEnd((t) => {
-    if (t.agent === "claude") void takeBack(w, access, t.pane, { clear: false, waitMs: 0 }).catch(() => undefined);
+    if (adapterOf(t.agent)?.takesBackOnEsc) void takeBack(w, access, t.pane, { clear: false, waitMs: 0 }).catch(() => undefined);
   });
 }
 

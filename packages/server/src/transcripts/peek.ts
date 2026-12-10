@@ -3,7 +3,7 @@
 // (a file that stops growing while the agent works may mean it is stuck).
 
 import type { ChatBlock, ChatOp } from "@af/core";
-import { PARSERS, type Agent } from "./parse.ts";
+import { parserOf, type Agent } from "./parse.ts";
 import type { TranscriptFS } from "./index.ts";
 
 export interface Peek {
@@ -41,7 +41,7 @@ export async function peekTranscript(fs: TranscriptFS, agent: Agent, path: strin
 
 /** The reply and error after the last user message, from transcript lines (oldest first). */
 export function lastReply(agent: Agent, lines: string[]): Omit<Peek, "size"> {
-  const parse = PARSERS[agent];
+  const parse = parserOf(agent);
   const ctx = { n: 0 };
   // entries by key, in order; a later "add" with the same key replaces it, "remove" takes it out (gemini rewrites)
   const entries = new Map<string, ChatBlock>();
