@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Daemon } from "../../afd/src/daemon.ts";
 import { listenOn } from "../../afd/src/main.ts";
 import { Afd, agentOf, screenStatus } from "../src/afd-backend.ts";
+import { claudeHookState } from "../src/hooks.ts";
 
 const dirs: string[] = [];
 const stops: (() => void)[] = [];
@@ -107,6 +108,18 @@ describe("an agent in a pane of afd", () => {
     expect(await until(async () => (await status()) === "done")).toBe(true);
     expect(await afd.readScreen(ws.paneId)).toContain("did: count them");
     expect((await afd.snapshot()).workspaces[0]).toMatchObject({ label: "proj", agentStatus: "done" });
+
+    // its own hook says a turn began, before its screen shows it; then that it ended; then that it needs a permission
+    afd.reportAgentState(ws.paneId, "claude", "working");
+    expect(await status()).toBe("working");
+    afd.reportAgentState(ws.paneId, "claude", "done");
+    expect(await status()).toBe("done");
+    afd.reportAgentState(ws.paneId, "claude", "blocked");
+    expect(await status()).toBe("blocked");
+    expect(await status()).toBe("blocked"); // while its screen stays as it is
+    expect(claudeHookState("Notification", "Claude needs your permission to use Bash")).toBe("blocked");
+    expect(claudeHookState("Notification", "Claude is waiting for your input")).toBeUndefined();
+    expect([claudeHookState("UserPromptSubmit"), claudeHookState("Stop"), claudeHookState("PreToolUse")]).toEqual(["working", "done", undefined]);
 
     // its end (Ctrl+D ends the stand-in): the pane is a shell again, and stays
     await afd.sendKeys(ws.paneId, ["ctrl+d"]);

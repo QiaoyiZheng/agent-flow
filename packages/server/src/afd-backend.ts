@@ -77,6 +77,12 @@ export class Afd implements TerminalBackend {
   /** Per pane: the status told last, from which screen, and since when its screen shows it idle. */
   private status = new Map<string, { seq: number; title?: string; kind: string; status: AgentStatus; idleSince?: number; firstInput: number }>();
   private watchTimer?: ReturnType<typeof setInterval>;
+  /** What an agent's own hook said last (hooks.ts), per pane: it holds for a moment, then the screen is read again. */
+  private hooks = new Map<string, { kind: string; state: "working" | "done" | "blocked"; at: number; seq?: number }>();
+
+  reportAgentState(paneId: string, kind: string, state: "working" | "done" | "blocked") {
+    this.hooks.set(paneId, { kind, state, at: Date.now() });
+  }
 
   constructor(
     readonly socket: string,
@@ -209,6 +215,20 @@ export class Afd implements TerminalBackend {
     const was = this.status.get(p.id);
     if (was && was.kind !== kind) this.status.delete(p.id);
     const prev = was?.kind === kind ? was : undefined;
+    // its own hook: taken as it is while it is fresh. A turn that began: until its screen shows it (5 s at most).
+    // A turn that ended: at once, past the last frames of its spinner. A permission it needs: while its screen stays
+    // as it is (answering it draws something).
+    const h = this.hooks.get(p.id);
+    if (h && h.kind === kind) {
+      h.seq ??= p.seq;
+      const age = now - h.at;
+      const holds = h.state === "working" ? age < 5000 : h.state === "done" ? age < 1500 : p.seq === h.seq;
+      if (holds) {
+        this.status.set(p.id, { seq: -1, title: p.title, kind, status: h.state, firstInput: prev?.firstInput ?? p.inputSeq });
+        return h.state;
+      }
+      this.hooks.delete(p.id);
+    } else if (h) this.hooks.delete(p.id);
     // the same screen and title as last time, and nothing waiting to be confirmed: the same answer
     if (prev && prev.seq === p.seq && prev.title === p.title && prev.idleSince === undefined) return prev.status;
     const seen = screenStatus(kind, p.tail ?? "", p.title);

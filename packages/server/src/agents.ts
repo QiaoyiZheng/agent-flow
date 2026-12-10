@@ -1,6 +1,7 @@
 // How each agent kind is launched with the agent-flow protocol injected. Flags come from the step-0 spikes
 // (spikes/s2s3-agents/RESULT.md); docs/design.md section 9 explains each one.
 
+import { CLAUDE_HOOK_EVENTS, claudeHookCommand } from "./hooks.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentKind } from "@af/core";
@@ -16,8 +17,11 @@ export { codexProfileToml, writeCodexProfile } from "./agents-kit/index.ts";
 export function writeClaudeSettings(home: string, sock: string, af: string) {
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   const file = join(home, "claude-settings.json");
-  const command = `AF_SOCK=${q(sock)} ${q(af)} hook claude-session`;
-  writeFileSync(file, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command, timeout: 10 }] }] } }, null, 2));
+  // (sessions started before 2026-12-10 run `af hook claude-session` at SessionStart: the CLI still has it)
+  void q;
+  void af;
+  const command = claudeHookCommand(sock);
+  writeFileSync(file, JSON.stringify({ hooks: Object.fromEntries(CLAUDE_HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: "command", command, timeout: 10 }] }]])) }, null, 2));
   return file;
 }
 

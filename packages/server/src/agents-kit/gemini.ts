@@ -60,7 +60,8 @@ export const gemini: AgentAdapter = {
   submitCheck: true,
   homeMarker: ".gemini/",
   sessionInHead: true,
-  locate: locateGemini,
+  // called when used: the transcript code imports this registry back, and may still be loading here
+  locate: (fs, input) => locateGemini(fs, input),
   parse: parseGemini,
   fork: ({ fs, source, before, newId }) => geminiFork(fs, source, before, newId),
   // its custom commands and skills; it keeps a built-in's name for the built-in (the other one is renamed)

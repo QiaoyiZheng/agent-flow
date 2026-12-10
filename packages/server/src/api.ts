@@ -26,6 +26,7 @@ import { prepareFork } from "./fork.ts";
 import { rewindTo, takeBack } from "./rewind.ts";
 import { Archive, archiveRoutes } from "./archive.ts";
 import { Routes } from "./routes.ts";
+import { hookRoutes } from "./hooks.ts";
 import { Sleeper } from "./sleep.ts";
 import { type Remote, fileKind, installedApps, openWith } from "./open-with.ts";
 import { changedDocuments, docLabel } from "./doc-watch.ts";
@@ -658,7 +659,7 @@ export function serve(o: Teams, w: Workspaces, opts: { sock: string; port: numbe
   o.opts.restore = (id) => archive.restore(id, { start: false });
   access.setArchive((id) => archive.source(id));
   if (opts.sleep !== false) archive.start();
-  const routes = new Routes().add(archiveRoutes(archive, w, o));
+  const routes = new Routes().add(archiveRoutes(archive, w, o)).add(hookRoutes(w));
   const handler = makeHandler(o, w, opts.backend, access, sleeper, handoffs, channels, routes);
   // another route to a machine's Herdr found: documents handed over there keep their panes under that machine
   w.onRemap((from, to) => access.deliveries.remap(from, to));

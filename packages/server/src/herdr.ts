@@ -116,6 +116,11 @@ export interface TerminalBackend {
   /** A live view of a pane's terminal: frames go to `sink`; a "control" viewer also types and sizes it. */
   openTerminal(paneId: string, mode: "control" | "observe", cols: number, rows: number, sink: TerminalSink): TerminalStream;
   /**
+   * An agent's own hook said what it does now (hooks.ts). For a backend that tells agents' states itself; absent
+   * when the backend has its own detection.
+   */
+  reportAgentState?(paneId: string, kind: string, state: "working" | "done" | "blocked"): void;
+  /**
    * The command the user runs in a terminal to add an SSH machine when that needs their answer (an install to
    * approve); undefined when the backend never asks.
    */

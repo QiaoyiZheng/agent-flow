@@ -44,7 +44,8 @@ export const claude: AgentAdapter = {
   hookArgs: (config) => (config.claudeSettings ? ["--settings", config.claudeSettings] : []),
 
   homeMarker: ".claude/",
-  locate: locateClaude,
+  // called when used: the transcript code imports this registry back, and may still be loading here
+  locate: (fs, input) => locateClaude(fs, input),
   menuFromTranscript: true,
   parse: parseClaude,
   fork: ({ fs, source, before, newId }) => forkByCopy(fs, source, before, newId, { name: (id) => `${id}.jsonl`, resume: (id) => ["--resume", id] }),

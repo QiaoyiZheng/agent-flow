@@ -70,7 +70,8 @@ export const codex: AgentAdapter = {
   // is pressed only while that line is on screen.
   steerNow: { waiting: /Messages to be submitted after next tool call/i, keys: ["esc"] },
   homeMarker: ".codex/",
-  locate: locateCodex,
+  // called when used: the transcript code imports this registry back, and may still be loading here
+  locate: (fs, input) => locateCodex(fs, input),
   // a rollout starts with session_meta; a subagent's (auto-review) is not a conversation to show
   validTranscript: async (fs, path) => {
     const head = await codexHead(fs, path);
