@@ -13,7 +13,7 @@ const LANG: Record<string, string> = {
 
 let highlighter: Promise<import("shiki").Highlighter> | undefined;
 const getHighlighter = () =>
-  (highlighter ??= import("shiki").then((s) => s.createHighlighter({ themes: ["github-dark-default"], langs: [...new Set(Object.values(LANG))] })));
+  (highlighter ??= import("shiki").then((s) => s.createHighlighter({ themes: ["github-dark-default", "github-light-default"], langs: [...new Set(Object.values(LANG))] })));
 
 /** A path for the bar: the home folder as ~, and when it does not fit, the start is cut, not the file name. */
 const tidy = (p: string) => p.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, "~");
@@ -122,7 +122,7 @@ function FileContent({ path, paneId, machine }: { path: string; paneId?: string;
         const lang = LANG[ext];
         if (!lang || text.length > 400_000) return `<div class="code"><pre>${text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</pre></div>`;
         const h = await getHighlighter();
-        return `<div class="code">${h.codeToHtml(text, { lang, theme: "github-dark-default" })}</div>`;
+        return `<div class="code">${h.codeToHtml(text, { lang, themes: { dark: "github-dark-default", light: "github-light-default" }, defaultColor: false })}</div>`;
       })
       .then((h) => {
         if (!alive) return;

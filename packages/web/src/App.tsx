@@ -18,6 +18,7 @@ import { type Need, Sidebar } from "./Sidebar";
 import { LayoutView, type PaneCtx } from "./Layout";
 import { kindColor } from "./view";
 import { NoticesButton, Toasts } from "./Notices";
+import { setTheme, useTheme } from "./theme";
 import { CloseIdleButton, ProcessesButton } from "./Processes";
 
 const params = new URLSearchParams(location.search);
@@ -328,6 +329,7 @@ export function App() {
           <ProcessesButton onGoTo={(id) => goToPane(id)} />
           <CloseIdleButton />
           <NoticesButton />
+          <ThemeButton />
           <span className={`conn ${connected ? "" : "off"}`} title={connected ? "connected to the agent-flow server" : "reconnecting to the agent-flow server"}>
             <i /> {connected ? "connected" : "reconnecting…"}
           </span>
@@ -488,5 +490,19 @@ function NewDialog({ onDone, machines, start }: { onDone: (workspaceId?: string)
         </div>
       </form>
     </div>
+  );
+}
+
+/** Light or dark. (Written with Tailwind utilities, on the theme's tokens: styles.css.) */
+function ThemeButton() {
+  const theme = useTheme();
+  return (
+    <button
+      className="cursor-pointer rounded-md border-0 bg-transparent px-2 py-0.5 text-2xs text-fg-3 hover:bg-hover hover:text-fg"
+      title={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}
+      onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+    >
+      {theme === "dark" ? "☾ dark" : "☀ light"}
+    </button>
   );
 }

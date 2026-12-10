@@ -19,7 +19,7 @@ export function onHighlighterReady(fn: () => void) {
   if (shiki) return () => {};
   listeners.add(fn);
   loading ??= import("shiki")
-    .then((s) => s.createHighlighter({ themes: ["github-dark-default"], langs: LANGS }))
+    .then((s) => s.createHighlighter({ themes: ["github-dark-default", "github-light-default"], langs: LANGS }))
     .then((h) => {
       shiki = h;
       listeners.forEach((f) => f());
@@ -34,7 +34,7 @@ export function highlight(code: string, lang?: string): string {
   const l = LANG_ALIAS[lang ?? ""] ?? lang ?? "";
   if (shiki && LANGS.includes(l)) {
     try {
-      return shiki.codeToHtml(code, { lang: l, theme: "github-dark-default" });
+      return shiki.codeToHtml(code, { lang: l, themes: { dark: "github-dark-default", light: "github-light-default" }, defaultColor: false });
     } catch {}
   }
   return `<pre class="plain"><code>${esc(code)}</code></pre>`;

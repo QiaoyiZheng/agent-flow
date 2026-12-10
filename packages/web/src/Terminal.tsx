@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { onReconnect, onTerm, send } from "./store";
+import { type Theme, useTheme } from "./theme";
 
 const THEME = {
   background: "#0b0c0e",
@@ -32,6 +33,31 @@ const THEME = {
   brightCyan: "#86c8d5",
   brightWhite: "#f2f3f5",
 };
+
+const LIGHT_THEME = {
+  background: "#ffffff",
+  foreground: "#1c1d21",
+  cursor: "#1c1d21",
+  cursorAccent: "#ffffff",
+  selectionBackground: "rgba(91, 98, 232, 0.22)",
+  black: "#1c1d21",
+  red: "#c0392b",
+  green: "#1f8a5b",
+  yellow: "#a06a00",
+  blue: "#2463c9",
+  magenta: "#8a3fc4",
+  cyan: "#127f8f",
+  white: "#6b6f78",
+  brightBlack: "#8a8d96",
+  brightRed: "#d9534f",
+  brightGreen: "#2b9467",
+  brightYellow: "#b9801a",
+  brightBlue: "#2f7de0",
+  brightMagenta: "#9d5bd6",
+  brightCyan: "#1c9aad",
+  brightWhite: "#3a3d44",
+};
+const themeOf = (t: Theme) => (t === "light" ? LIGHT_THEME : THEME);
 
 let seq = 0;
 
@@ -63,6 +89,12 @@ export function Terminal({
   const follow = useRef<() => void>(() => {});
   const termRef = useRef<XTerm | undefined>(undefined);
   const [status, setStatus] = useState<"connecting" | "live" | "reconnecting">("connecting");
+  const theme = useTheme();
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = themeOf(theme);
+  }, [theme]);
 
   useEffect(() => {
     const el = host.current!;
@@ -72,7 +104,7 @@ export function Terminal({
       fontSize: 12.5,
       lineHeight: 1.15,
       scrollback: 0,
-      theme: THEME,
+      theme: themeOf(themeRef.current),
       cursorBlink: false,
       allowProposedApi: true,
       disableStdin: mode === "observe",
@@ -84,6 +116,7 @@ export function Terminal({
     fit.fit();
 
     let raw = false;
+    let last = `${term.cols}x${term.rows}`;
     const off = onTerm(id, (m) => {
       if (m.type === "term.frame") {
         setStatus("live");
@@ -108,7 +141,27 @@ export function Terminal({
     });
     let retry: ReturnType<typeof setTimeout> | undefined;
     const open = () => send({ type: "term.open", id, paneId, mode, cols: term.cols, rows: term.rows });
-    open();
+    // opened once the fonts are in: a cell's size changes when they load, and a terminal sized twice makes the
+    // program in it draw twice (a shell prints its prompt again)
+    let gone = false;
+    let opened = false;
+    // (asked for by name: `fonts.ready` alone is done before a font nothing has drawn with yet is fetched)
+    const fonts = document.fonts ? Promise.all([document.fonts.load('12.5px "JetBrains Mono Variable"'), document.fonts.load('bold 12.5px "JetBrains Mono Variable"')]).then(() => document.fonts.ready) : Promise.resolve();
+    void Promise.race([fonts, new Promise((r) => setTimeout(r, 1500))])
+      .catch(() => {})
+      .then(async () => {
+        // ... and once the page around it has settled (the tab bar, the side panels come in with the first data):
+        // the same size twice in a row, 120 ms apart
+        for (let i = 0, same = 0; i < 10 && same < 2 && !gone; i++) {
+          await new Promise((r) => setTimeout(r, 120));
+          fit.fit();
+          const now = `${term.cols}x${term.rows}`;
+          same = now === last ? same + 1 : 0;
+          last = now;
+        }
+        if (!gone) open();
+        opened = true;
+      });
     // the server restarted: it never said the stream ended, so open it again when the connection is back
     // (reset first: the new stream starts with a whole screen, and the old one could leave rows behind)
     const offReconnect = onReconnect(() => (setStatus("reconnecting"), clearTimeout(retry), term.reset(), open()));
@@ -157,12 +210,11 @@ export function Terminal({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
 
-    let last = `${term.cols}x${term.rows}`;
     const ro = new ResizeObserver(() => {
       if (!el.offsetWidth || !el.offsetHeight) return;
       fit.fit();
       const now = `${term.cols}x${term.rows}`;
-      if (now !== last) {
+      if (now !== last && opened) {
         last = now;
         send({ type: "term.resize", id, cols: term.cols, rows: term.rows });
       }
@@ -170,6 +222,7 @@ export function Terminal({
     ro.observe(el);
 
     return () => {
+      gone = true;
       clearTimeout(retry);
       offReconnect();
       ro.disconnect();
