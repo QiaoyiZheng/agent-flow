@@ -23,7 +23,8 @@ import { type TranscriptAccess, makeTranscriptAccess } from "./access.ts";
 import { commandsFor } from "./commands.ts";
 import { prepareFork } from "./fork.ts";
 import { rewindTo, takeBack } from "./rewind.ts";
-import { Archive } from "./archive.ts";
+import { Archive, archiveRoutes } from "./archive.ts";
+import { Routes } from "./routes.ts";
 import { Sleeper } from "./sleep.ts";
 import { type Remote, fileKind, installedApps, openWith } from "./open-with.ts";
 import { changedDocuments, docLabel } from "./doc-watch.ts";
@@ -39,11 +40,7 @@ const repoRootOf = (cwd: string) => {
 };
 const fail = (code: string, message: string, status = 400) => json({ error: { code, message } }, status);
 
-export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, access: TranscriptAccess = makeTranscriptAccess(o, w), sleeper?: Sleeper, handoffs?: Handoffs, channels: Channels = new Channels(w, o, o.opts.home), archive?: Archive) {
-  const needArchive = () => {
-    if (!archive) throw new AfError("unavailable", "the archive is not running", 503);
-    return archive;
-  };
+export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, access: TranscriptAccess = makeTranscriptAccess(o, w), sleeper?: Sleeper, handoffs?: Handoffs, channels: Channels = new Channels(w, o, o.opts.home), routes: Routes = new Routes()) {
   const needSleeper = () => {
     if (!sleeper) throw new AfError("unavailable", "process management is not running", 503);
     return sleeper;
@@ -71,6 +68,9 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
     // a yes/no the caller must give (worktree): absent stays undefined, so agent-flow can ask for it
     const bool = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : v === true || v === "true" || v === "1");
     try {
+      // a feature's own route (routes.ts)
+      const own = routes.get(`${req.method} ${path}`);
+      if (own) return json(await own({ body, who, url, req }));
       switch (`${req.method} ${path}`) {
         case "GET /health":
           return json({ ok: true });
@@ -288,17 +288,6 @@ export function makeHandler(o: Teams, w: Workspaces, backend: TerminalBackend, a
           return json({ ok: true, record: await needSleeper().sleepPane(String(body.pane ?? "")) });
         case "POST /pane/wake":
           return json({ ok: true, woke: await w.wake(String(body.pane ?? "")) });
-        // archived agents: stopped, their panes closed, restored on demand (archive.ts)
-        case "GET /archive":
-          return json({ agents: needArchive().list(), settings: needArchive().settings });
-        case "POST /archive":
-          return json({ ok: true, archived: await needArchive().archive(w.resolvePane(String(body.pane ?? ""), o.memberPanes(who.kind === "member" || who.kind === "router" ? who.team : who.kind === "pane" ? o.directTeamOf(who.pane)?.id : undefined)), str(body.reason) ?? (who.kind === "user" ? "by you" : "by the session that started it")) });
-        case "POST /archive/restore":
-          return json({ ok: true, ...(await needArchive().restore(String(body.ref ?? ""), { start: body.start !== false })) });
-        case "POST /archive/remove":
-          return json({ ok: true, ...needArchive().remove(String(body.ref ?? "")) });
-        case "POST /archive-settings":
-          return json({ settings: needArchive().setSettings(body ?? {}) });
         case "POST /process-settings":
           return json({ settings: needSleeper().setSettings(body ?? {}) });
         case "GET /pane/commands": {
@@ -668,7 +657,8 @@ export function serve(o: Teams, w: Workspaces, opts: { sock: string; port: numbe
   o.opts.restore = (id) => archive.restore(id, { start: false });
   access.setArchive((id) => archive.source(id));
   if (opts.sleep !== false) archive.start();
-  const handler = makeHandler(o, w, opts.backend, access, sleeper, handoffs, channels, archive);
+  const routes = new Routes().add(archiveRoutes(archive, w, o));
+  const handler = makeHandler(o, w, opts.backend, access, sleeper, handoffs, channels, routes);
   // another route to a machine's Herdr found: documents handed over there keep their panes under that machine
   w.onRemap((from, to) => access.deliveries.remap(from, to));
   if (opts.watchDocs !== false) watchDocuments(w, access);

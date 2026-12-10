@@ -19,7 +19,8 @@ import { AGENT_KINDS, ARCHIVE_PREFIX, type ArchivedAgent, type ChatSource } from
 import { keptOptions, resumeArgs, sessionOf } from "./agent-session.ts";
 import { AfError } from "./errors.ts";
 import type { SleepRecord, Sleeper } from "./sleep.ts";
-import type { Teams } from "./teams.ts";
+import { type RouteHandler, optional } from "./routes.ts";
+import type { Teams, Who } from "./teams.ts";
 import type { Workspaces } from "./workspaces.ts";
 
 export interface ArchiveRecord extends ArchivedAgent {
@@ -288,4 +289,17 @@ export class Archive {
     }
     return done;
   }
+}
+
+/** The archive's routes (routes.ts): the UI's and the CLI's (af archive, af archived, af restore). */
+export function archiveRoutes(archive: Archive, w: Workspaces, teams: Pick<Teams, "memberPanes" | "directTeamOf">): Record<string, RouteHandler> {
+  // a member's name stands for its pane, for the session that started it
+  const paneOf = (ref: string, who: Who) => w.resolvePane(ref, teams.memberPanes(who.kind === "member" || who.kind === "router" ? who.team : who.kind === "pane" ? teams.directTeamOf(who.pane)?.id : undefined));
+  return {
+    "GET /archive": () => ({ agents: archive.list(), settings: archive.settings }),
+    "POST /archive": async ({ body, who }) => ({ ok: true, archived: await archive.archive(paneOf(String(body.pane ?? ""), who), optional(body.reason) ?? (who.kind === "user" ? "by you" : "by the session that started it")) }),
+    "POST /archive/restore": async ({ body }) => ({ ok: true, ...(await archive.restore(String(body.ref ?? ""), { start: body.start !== false })) }),
+    "POST /archive/remove": ({ body }) => ({ ok: true, ...archive.remove(String(body.ref ?? "")) }),
+    "POST /archive-settings": ({ body }) => ({ settings: archive.setSettings(body ?? {}) }),
+  };
 }

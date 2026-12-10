@@ -6,7 +6,8 @@ import { ARCHIVE_PREFIX, herdrMemberName, replayTeam } from "@af/core";
 import { makeTranscriptAccess } from "../src/access.ts";
 import { DEFAULT_CONFIG } from "../src/agents.ts";
 import { makeHandler } from "../src/api.ts";
-import { Archive } from "../src/archive.ts";
+import { Archive, archiveRoutes } from "../src/archive.ts";
+import { Routes } from "../src/routes.ts";
 import { PlaybookLibrary } from "../src/playbooks.ts";
 import type { SleepRecord } from "../src/sleep.ts";
 import { Teams } from "../src/teams.ts";
@@ -51,7 +52,7 @@ async function setup() {
   o.opts.archive = (pane, reason) => archive.archive(pane, reason);
   o.opts.restore = (id) => archive.restore(id, { start: false });
   access.setArchive((id) => archive.source(id));
-  const h = makeHandler(o, w, backend, access, undefined, undefined, undefined, archive);
+  const h = makeHandler(o, w, backend, access, undefined, undefined, undefined, new Routes().add(archiveRoutes(archive, w, o)));
   const call = async (path: string, body: object, method: "POST" | "GET" = "POST") => {
     const url = method === "GET" ? `http://af${path}?${new URLSearchParams(body as Record<string, string>)}` : `http://af${path}`;
     const r = await h(new Request(url, { method, headers: { "content-type": "application/json" }, body: method === "POST" ? JSON.stringify(body) : undefined }));
