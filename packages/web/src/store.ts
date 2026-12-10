@@ -1,7 +1,7 @@
 // Client state: one WebSocket to the af server. Team state is rebuilt with the same reducer the server uses.
 
 import { useSyncExternalStore } from "react";
-import { type ClientPush, type Delivery, type HerdrModel, type Notice, type OpenAppName, type OpenSettings, type QueuedMessage, type ServerPush, type TeamState, type TeamSummary, type ViewRec, applyTeam } from "@af/core";
+import { type ArchivedAgent, type ClientPush, type Delivery, type HerdrModel, type Notice, type OpenAppName, type OpenSettings, type QueuedMessage, type ServerPush, type TeamState, type TeamSummary, type ViewRec, applyTeam } from "@af/core";
 
 const params = new URLSearchParams(location.search);
 export const TOKEN = params.get("token") ?? localStorage.getItem("af-token") ?? "";
@@ -28,6 +28,8 @@ interface State {
   queue: Record<string, QueuedMessage[]>;
   /** Ids of teams and old runs: agents named "<id>-…" were dispatched by a session (see ServerPush herdr). */
   dispatchers: string[];
+  /** Agents put away (their panes closed), newest first. */
+  archived: ArchivedAgent[];
   /** Documents agents handed over (af deliver), how they open, and which apps this Mac has. */
   deliveries: Delivery[];
   openSettings?: OpenSettings;
@@ -38,7 +40,7 @@ interface State {
   seenNotices: number;
 }
 
-let state: State = { connected: false, teams: [], version: 0, views: {}, queue: {}, dispatchers: [], deliveries: [], apps: {}, notices: [], seenNotices: 0 };
+let state: State = { connected: false, teams: [], version: 0, views: {}, queue: {}, dispatchers: [], archived: [], deliveries: [], apps: {}, notices: [], seenNotices: 0 };
 const subs = new Set<() => void>();
 const termSubs = new Map<string, TermListener>();
 let ws: WebSocket | undefined;
@@ -101,7 +103,7 @@ function connect() {
         set({ deliveries: m.list, openSettings: m.settings, apps: m.apps });
         break;
       case "herdr":
-        set({ herdr: m.model, views: m.views, queue: m.queue ?? {}, dispatchers: m.dispatchers ?? state.dispatchers });
+        set({ herdr: m.model, views: m.views, queue: m.queue ?? {}, dispatchers: m.dispatchers ?? state.dispatchers, archived: m.archived ?? [] });
         break;
       case "snapshot":
         if (m.team === state.teamId) set({ team: m.state });

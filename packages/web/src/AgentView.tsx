@@ -1908,3 +1908,89 @@ function OverlayCard({ pane, overlay, onTerminal }: { pane: string; overlay: Age
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A conversation to read, with nothing to type into: an archived agent's (paneId "archive:<id>"). The same entries
+ * and folded steps as the chat view, earlier parts loaded on the way up.
+ */
+export function ReadOnlyChat({ paneId }: { paneId: string }) {
+  const [source, setSource] = useState<ChatSource | null | undefined>(undefined);
+  const [reason, setReason] = useState<string>();
+  const log = useRef(new Log());
+  const [version, bump] = useReducer((x: number) => x + 1, 0);
+  const list = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const loading = useRef(false);
+  const anchor = useRef<{ height: number; top: number } | undefined>(undefined);
+  const chatId = useRef("");
+  const first = useRef(true);
+  const [hl, setHl] = useState(0);
+  useEffect(() => onHighlighterReady(() => setHl(1)), []);
+  useEffect(() => {
+    const id = `c${++seq}`;
+    log.current = new Log();
+    first.current = true;
+    setSource(undefined);
+    const off = onChat(id, (m) => {
+      if (m.type === "chat.prepend") {
+        const el = list.current;
+        anchor.current = el ? { height: el.scrollHeight, top: el.scrollTop } : undefined;
+        log.current.prepend(m.ops);
+        setMore(m.more);
+        loading.current = false;
+        return bump();
+      }
+      if (m.type === "chat.reset") {
+        log.current = new Log();
+        setSource(m.source);
+        setReason(m.reason);
+        setMore(!!m.more);
+        loading.current = false;
+      }
+      log.current.apply(m.ops);
+      bump();
+    });
+    chatId.current = id;
+    send({ type: "chat.open", id, paneId });
+    const offR = onReconnect(() => send({ type: "chat.open", id, paneId }));
+    return () => {
+      off();
+      offR();
+      send({ type: "chat.close", id });
+    };
+  }, [paneId]);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const a = anchor.current;
+    if (a) {
+      anchor.current = undefined;
+      el.scrollTop = a.top + (el.scrollHeight - a.height);
+    } else if (first.current && log.current.entries.length) {
+      // opened at its end, where it stopped
+      first.current = false;
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [version]);
+  const segs = useMemo(() => segments(log.current.entries), [version]);
+  const earlier = () => {
+    if (!more || loading.current || !chatId.current) return;
+    loading.current = true;
+    send({ type: "chat.more", id: chatId.current });
+  };
+  return (
+    <div ref={list} className="chat read-only" onScroll={(e) => e.currentTarget.scrollTop < 400 && earlier()}>
+      {source === undefined && <div className="chat-empty">Loading its conversation…</div>}
+      {source === null && <div className="chat-empty">Its conversation cannot be shown: {reason ?? "no transcript found"}.</div>}
+      {more && (
+        <button className="chat-earlier" onClick={earlier}>
+          Show earlier messages
+        </button>
+      )}
+      {source && !segs.length && <div className="chat-empty">Nothing was said in this conversation.</div>}
+      {segs.map((x) => (x.kind === "steps" ? <Steps key={x.key} tools={x.tools} /> : <Entry key={x.entry.key} block={x.entry.block} hl={hl} />))}
+    </div>
+  );
+}

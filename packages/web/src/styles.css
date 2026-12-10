@@ -987,3 +987,27 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
 .ch-add { margin-top: 4px; }
 .ch-connect { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .ch-connect select { font-size: 11.5px; max-width: 100%; flex: 1; min-width: 140px; }
+
+/* ---------- archived agents ---------- */
+.archived-title { padding: 14px 14px 6px; cursor: pointer; user-select: none; }
+.archived-title .caret { display: inline-block; width: 10px; font-size: 10px; }
+.archived-title .tab-add { margin: 0; padding: 0 6px; }
+.archived-count { margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--bg-3); color: var(--text-2); font-weight: 500; letter-spacing: 0; }
+.archived-row { opacity: 0.78; }
+.archived-row:hover, .archived-row.active { opacity: 1; }
+.archived-row .caret { font-size: 8px; }
+.archived-row .meta { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-row.archived-row:hover .meta { display: inline; }
+.archived-search { display: block; width: calc(100% - 24px); margin: 0 12px 6px; padding: 4px 8px; background: var(--bg-1); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; font: inherit; font-size: 12px; outline: none; }
+.archived-search:focus { border-color: var(--accent); }
+.archived-none { padding: 4px 16px 8px; color: var(--text-3); font-size: 12px; }
+.archived-settings { margin: 0 12px 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; color: var(--text-2); line-height: 1.8; }
+.archived-settings input[type="number"] { width: 52px; margin: 0 4px; background: var(--bg-1); color: var(--text); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 4px; font: 12px var(--mono); }
+.archived-settings label { cursor: pointer; }
+.modal.archived-dialog { width: min(980px, 94vw); height: 82vh; max-height: 82vh; }
+.archived-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.archived-head .sub { color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archived-head .spacer { flex: 1; }
+.archived-task { padding: 6px 16px; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 12px; }
+.archived-chat { flex: 1; min-height: 0; display: flex; background: var(--bg); container-type: inline-size; }
+.archived-chat .chat { flex: 1; }

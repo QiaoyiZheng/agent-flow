@@ -89,7 +89,7 @@ export function CloseIdleButton() {
     setBusy(true);
     api<{ closed: string[]; skipped: { pane: string; why: string }[] }>("POST", "/idle/close", { panes: [...picked] })
       .then((r) => {
-        notify("info", `Closed ${r.closed.length} idle session${r.closed.length === 1 ? "" : "s"}`, r.skipped.length ? `Left open: ${r.skipped.map((x) => `${list?.find((y) => y.pane === x.pane)?.label ?? x.pane} (${x.why})`).join(", ")}` : undefined);
+        notify("info", `Archived or closed ${r.closed.length} idle session${r.closed.length === 1 ? "" : "s"}`, r.skipped.length ? `Left open: ${r.skipped.map((x) => `${list?.find((y) => y.pane === x.pane)?.label ?? x.pane} (${x.why})`).join(", ")}` : undefined);
         setOpen(false);
       })
       .catch(failed("Could not close them"))
@@ -103,7 +103,7 @@ export function CloseIdleButton() {
   }
   return (
     <span className="notices-wrap">
-      <button className="notices-btn" title="Close the sessions that wait for nothing: sessions started for tasks and teams whose work is done, and shells left alone in a tab" onClick={() => (open ? setOpen(false) : look())}>
+      <button className="notices-btn" title="Put away the sessions that wait for nothing: sessions started for tasks and teams whose work is done are archived, shells left alone in a tab are closed" onClick={() => (open ? setOpen(false) : look())}>
         close idle
       </button>
       {open && (
@@ -118,7 +118,7 @@ export function CloseIdleButton() {
           </div>
           <div className="proc-settings">
             <div className="proc-note">
-              Sessions started for a task or a team whose work is done (results taken, nothing waiting, not working), and shells with nothing running that are alone in a tab. Not your own sessions, viewers, or a workspace's last tab. The ones you have talked with are not ticked. Conversations stay saved.
+              Sessions started for a task or a team whose work is done (results taken, nothing waiting, not working), and shells with nothing running that are alone in a tab. Not your own sessions, viewers, or a workspace's last tab. The ones you have talked with are not ticked. Agents go to the archive (sidebar, Archived), where Restore brings one back on its conversation; shells are closed.
             </div>
           </div>
           <div className="notices-list">

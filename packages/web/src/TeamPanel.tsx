@@ -403,10 +403,16 @@ function TicketDetail({ team: s, ticket: k, teams, panes, onClose, onGoTo, onOpe
             Open the team
           </button>
         ) : (
-          m?.paneId && (
-            <button className="btn primary" onClick={() => onGoTo(m.paneId!)}>
-              Go to its pane ↗
+          m?.archived ? (
+            <button className="btn primary" title={`${m.name} is archived: a new tab in its workspace, on its conversation`} onClick={() => api<{ paneId: string }>("POST", "/archive/restore", { ref: m.archived }).then((r) => onGoTo(r.paneId), failed(`Could not restore ${m.name}`))}>
+              Restore {m.name} ↗
             </button>
+          ) : (
+            m?.paneId && (
+              <button className="btn primary" onClick={() => onGoTo(m.paneId!)}>
+                Go to its pane ↗
+              </button>
+            )
           )
         )}
         <button className="btn" onClick={() => onOpen(dir)}>

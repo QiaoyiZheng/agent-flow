@@ -9,7 +9,7 @@ interface PlaybookInfo {
   path: string;
   error?: string;
 }
-import { api, useStore, watch, failed } from "./store";
+import { api, getState, useStore, watch, failed } from "./store";
 import { Terminal } from "./Terminal";
 import { RightPanel } from "./TeamPanel";
 import { FileBrowser } from "./Files";
@@ -160,6 +160,12 @@ export function App() {
     const p = paneId ? panesById.get(paneId) : undefined;
     if (p) selectPane(p.workspaceId, p.tabId, p.id);
   };
+  // a pane made a moment ago (an archived agent restored): shown once the server's model has it
+  const goToNewPane = (paneId: string, tries = 20) => {
+    const p = getState().herdr?.panes.find((x) => x.id === paneId);
+    if (p) return selectPane(p.workspaceId, p.tabId, p.id);
+    if (tries > 0) setTimeout(() => goToNewPane(paneId, tries - 1), 150);
+  };
   // Needs you: go to the pane (or workspace), and show the team the item is about
   const onNeed = (n: Need) => {
     if (n.paneId && panesById.has(n.paneId)) goToPane(n.paneId);
@@ -209,6 +215,7 @@ export function App() {
         onSelectTeam={(id) => (setPastTeam(id), setTeamPick(id), setCreating(false))}
         onNew={(machine) => (setCreateOn(machine), setCreating(true))}
         onNeed={onNeed}
+        onGoToPane={goToNewPane}
         seen={seen}
         onSeen={(id, at) => markSeen([[id, at]])}
       />

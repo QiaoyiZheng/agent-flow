@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ArchivedSection } from "./Archive";
 import type { Attention, HPane, HerdrModel, TeamState, TeamSummary } from "@af/core";
 import { isApproval } from "@af/core";
 import { APP_LABEL, api, failed, notify as notifyUser, useStore } from "./store";
@@ -33,7 +34,10 @@ export function Sidebar({
   onSeen,
   folded,
   onFold,
+  onGoToPane,
 }: {
+  /** Show a pane that was just made (an archived agent restored). */
+  onGoToPane: (paneId: string) => void;
   herdr?: HerdrModel;
   teams: TeamSummary[];
   team?: TeamState;
@@ -241,6 +245,7 @@ export function Sidebar({
             ))}
           </>
         )}
+        <ArchivedSection selectedWs={selectedWs} onRestored={onGoToPane} />
       </div>
     </aside>
   );

@@ -1,6 +1,7 @@
 // Herdr's split layout for one tab: a binary tree of splits and panes. Dividers drag to resize; the new
 // ratio is written back to Herdr, so the Herdr TUI shows the same layout.
 
+import { archivePane } from "./Archive";
 import { useRef, useState } from "react";
 import type { AgentKind, HPane, LayoutNode, ViewRec } from "@af/core";
 import { api, failed } from "./store";
@@ -182,6 +183,11 @@ function PaneView({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
             </div>
           )}
         </span>
+        {p && !view && (p.agent || p.lastAgent) && (
+          <button title={`Archive ${title}: its process stops and this pane closes; its conversation is kept, and Restore (sidebar, Archived) brings it back`} onClick={() => archivePane(paneId, title)}>
+            ⤓
+          </button>
+        )}
         {/* closes right away, without an "are you sure" (users asked for it gone) */}
         <button title={p?.agent ? `Close pane (stops ${p.agent})` : "Close pane"} onClick={() => api("POST", "/pane/close", { pane: paneId }).catch(failed("That did not work"))}>
           ✕
