@@ -314,6 +314,9 @@ Antigravity（命令 `agy`）是按这套接口加的第五种（2026-12-10，�
 - **远程机器**：连接时在本机为那台机器的系统编一个单文件 afd（`bun build --compile`，存 `<home>/afd-builds/`），传到 `~/.agent-flow/bin/afd`，脱离 SSH 会话启动，socket 经 SSH 转发回来。版本不同就替换。机器列表存在 `<home>/afd-machines.json`。实测 ds03（Linux x64）。
 - 还没做：afd 版本升级时保住正在跑的终端；鼠标模式、图片；Windows。
 
+- **和 Herdr 并存（`server/src/dual-backend.ts`）**：用 afd 时，原来的 Herdr server 只要还在跑，它的 workspace 就和 afd 的并排显示，新建的 workspace 进 afd。id 不改写：afd 的 id 以 `w_` 开头，Herdr 的没有下划线，所以 Herdr 下建的 team、队列、睡眠记录都还有效。Herdr 机器列表里的 SSH 机器继续用那台机器的 Herdr，afd 下新加的机器用 afd。实测：19 个 Herdr workspace 和 1 个 afd workspace 同时列出。
+- **claude 的 hook（`server/src/hooks.ts`）**：agent-flow 启动的 claude 在 SessionStart / UserPromptSubmit / Stop / Notification 时用 curl 把 hook 的 JSON 发到 `POST /hook/claude?pane=…`。afd 后端优先用它判断状态（开始一轮、结束、等权限），读屏幕作兜底；Herdr 后端仍用 Herdr 自己的识别。`GET /hook/recent` 列出最近收到的 hook。
+
 ### 9.4 模型的增量推送（`core/src/model-patch.ts`，2026-12-10）
 
 网页连上时拿一次完整模型（`herdr`，带 `rev`），之后只拿变化（`herdr.patch`：按实体的 `set` / `order` / `del`，带 `base` 和 `rev`）。`base` 和网页手上的版本对不上，网页就重连取完整模型。应用补丁时没变的实体保持同一个对象，所以网页里 pane 只在自己变了时重画（`Layout.tsx` 的 `PaneView` 用 memo；store 用 `useSel` 按片段订阅）。
@@ -438,6 +441,14 @@ Antigravity（命令 `agy`）是按这套接口加的第五种（2026-12-10，�
 - codex 没向 Herdr 报告 session 时，按目录找它的 rollout 文件（session_meta 里有 cwd），同目录多个 codex 时用屏幕内容比对，和 claude 一样。
 - 中文 Markdown 里 `**位置：**main.tex` 这类粗体按 CommonMark 不成立，agent 自己的界面却显示为粗体；渲染时按 agent 的写法处理。
 - 侧栏的 workspace 下列出活跃的 agent（2026-12-10，用户要求只显示活跃的）：按 提问 > 做完 > 工作中 > 空闲 排序，最多 6 个；睡眠的只计数，归档的在 Archived 里。没选中的 workspace 只列提问和做完的。
+
+### 10.2.6 界面代码的组织（2026-12-10）
+
+- 颜色、字体都是 `styles.css` 里的 CSS 变量；`data-theme="light"` 换成浅色那一组（底栏右侧的 ☾/☀ 切换，记在浏览器里）。终端和代码高亮跟着主题换。规则里不再写死颜色。
+- Tailwind 4 已接入，主题 token 映射到同一组变量（`bg-surface-1`、`text-fg-3`、`text-2xs` 等）。新组件用 utility 写，旧的全局 CSS 逐个迁。字号只用 token 里的五档。
+- 聊天视图拆成 `AgentView.tsx`（主体）和 `chat/` 下的 `state.ts`、`Entries.tsx`、`Composer.tsx`、`Dialogs.tsx`。渲染过的 markdown 按原文缓存；离屏的回复不排版（`content-visibility`）。
+- server 端 `workspaces.ts` 拆出 `agent-lifecycle.ts`、`message-queue.ts`、`viewer-panes.ts`；`teams.ts` 拆出 `team-watch.ts`、`team-members.ts`。都是类调用的函数，行为不变。
+- 功能自带路由：`routes.ts`（归档、hook 已这样写）。
 
 ### 10.3 视觉
 
