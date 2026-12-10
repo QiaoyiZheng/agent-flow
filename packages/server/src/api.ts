@@ -444,7 +444,12 @@ async function splitAgent(o: Teams, w: Workspaces, pane: string, direction: "rig
   const session = newSessionId(kind);
   if (session) w.rememberSession(paneId, session, undefined, kind);
   const args = plainArgs(kind, configForHost(o.opts.config, route.local), session);
-  const r = await route.backend.startAgent(name, kind, route.raw, args);
+  // a new pane's shell takes a moment to be ready; until then Herdr says the pane is busy
+  let r = await route.backend.startAgent(name, kind, route.raw, args);
+  for (let i = 0; i < 12 && !r.ok && /busy/.test(r.code); i++) {
+    await Bun.sleep(500);
+    r = await route.backend.startAgent(name, kind, route.raw, args);
+  }
   await w.refresh();
   return { paneId, agent: name, started: r.ok };
 }

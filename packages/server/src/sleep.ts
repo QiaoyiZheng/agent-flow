@@ -525,7 +525,8 @@ export class Sleeper {
     if (kids.length) throw new AfError("keep", `not stopped: it runs ${[...new Set(kids)].slice(0, 3).join(", ")}`, 409);
     const plan = await this.plan(p, me);
     if ("keep" in plan) throw new AfError("keep", `not stopped: ${plan.keep}`, 409);
-    await this.w.putToSleep({ ...plan.rec, reason }, me.pid);
-    return plan.rec;
+    const rec = { ...plan.rec, reason };
+    await this.w.putToSleep(rec, me.pid);
+    return rec;
   }
 }

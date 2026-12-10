@@ -103,3 +103,10 @@ af team new --playbook humanize-loop --goal "给登录页加验证码"
 | 项目上下文 | `af context`（看要编辑的文件和当前内容）· `af context set "…"` / `--file <文件>` |
 | 交付文档 / 打开文件 | `af deliver <文件> --title "…"` · `af open <文件> [--app vscode\|obsidian\|default\|finder]` |
 | 完整说明 | `af guide router` · `af guide member` · `af help` |
+
+## 归档不用的 agent
+
+- 别的 session 开出来的 agent 做完活、结果取走后空闲 30 分钟，会自动归档：进程停掉、tab 关掉，对话留着。时间在侧栏 Archived 旁的 ⚙ 里改，也可以关掉。你自己的 session 和你直接聊过的不会自动归档。
+- 手动归档：agent pane 头上的 ⤓，或 `af archive <成员|pane>`。
+- 侧栏底部 Archived 列出所有归档的 agent（多了可以搜索）。点开是它的对话（只读）；Restore 在原 workspace 开一个新 tab 并续上对话；Forget 只从列表里去掉。
+- 给归档的成员派活（`af task --to`、`af tell`）会自动把它恢复。
