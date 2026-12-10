@@ -1,7 +1,7 @@
 // Herdr's split layout for one tab: a binary tree of splits and panes. Dividers drag to resize; the new
 // ratio is written back to Herdr, so the Herdr TUI shows the same layout.
 
-import { AGENT_KINDS } from "@af/core";
+import { AGENT_KINDS, NEW_AGENT_KINDS } from "@af/core";
 import { archivePane } from "./Archive";
 import { useRef, useState } from "react";
 import type { AgentKind, HPane, LayoutNode, ViewRec } from "@af/core";
@@ -166,7 +166,7 @@ function PaneView({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
           </button>
           {menu && (
             <div className="menu" onMouseLeave={() => setMenu(false)}>
-              {AGENT_KINDS.map((k) => (
+              {NEW_AGENT_KINDS.map((k) => (
                 <div key={k} className="item" onClick={() => (setMenu(false), split("right", { kind: "agent", agentKind: k }))}>
                   <span style={{ color: kindColor(k) }}>●</span> {k} agent, right
                 </div>

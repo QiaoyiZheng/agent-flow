@@ -127,6 +127,8 @@ const NUMBERED = /^\s*\d{1,2}[.)]\s/;
 const POINTER = /^(\s*)([❯›▶➤])\s+(\S.*)$/;
 /** gemini marks the highlighted row of a list with ● (claude and omp use ● as a bullet in the conversation). */
 const GEMINI_POINTER = /^(\s*)(●)\s+(\S.*)$/;
+/** antigravity marks the highlighted row with ">" (its input box starts with one too: see inputBoxShown). */
+const ANTIGRAVITY_POINTER = /^(\s*)(>)\s+(\S.*)$/;
 /** A dialog's outer edge (solid rule or box corner). */
 const SEPARATOR = /^\s*[╭╰┌└├]?[─━═-]{8,}[╮╯┐┘┤]?\s*$/;
 /** A rule inside a dialog (claude draws ╌╌╌ around the command it asks about): skipped, not an edge. */
@@ -159,6 +161,11 @@ function screenLines(screen: string) {
 function inputBoxShown(lines: string[], agent: string | undefined) {
   if (!agent || !AGENTS.has(agent)) return false;
   if (agent === "gemini") return geminiInputRows(lines) !== undefined;
+  // antigravity: ──── / "> …" / ──── / footer
+  if (agent === "antigravity") {
+    const t = lines.slice(-10);
+    return t.some((l, i) => /^>(\s|$)/.test(l) && /^─{8,}$/.test((t[i - 1] ?? "").trim()) && t.slice(i + 1, i + 7).some((x) => /^─{8,}$/.test(x.trim())));
+  }
   const tail = lines.slice(-14);
   if (agent === "claude") return tail.some((l, i) => /^\s*❯(\s|$)/.test(l) && (boxTop(tail[i - 1]) || boxTop(tail[i - 2])) && tail.slice(i + 1, i + 4).some((x) => rule(x)));
   if (agent === "codex") return tail.slice(-8).some((l) => /^\s*›(\s|$)/.test(l) && !/^\s*›\s+\d+[.)]/.test(l));
@@ -439,7 +446,7 @@ export function parseMenu(screen: string, agent?: string): Menu | undefined {
   if (side !== undefined) raw = raw.map((l) => (l.length > side && /\s/.test(l[side - 1] ?? " ") ? l.slice(0, side) : l));
   // box sides (│ … │) become spaces so indentation is kept
   const lines = raw.map((l) => l.replace(/^(\s*)[│┃]/, "$1 ").replace(/[│┃]\s*$/, "").replace(/\s+$/, ""));
-  return menuIn(lines, agent === "gemini" ? GEMINI_POINTER : POINTER);
+  return menuIn(lines, agent === "gemini" ? GEMINI_POINTER : agent === "antigravity" ? ANTIGRAVITY_POINTER : POINTER);
 }
 
 /** The menu around the highlight nearest the bottom of `lines`. */
@@ -482,6 +489,8 @@ function readAround(lines: string[], p: number, t: number, pointerText: string, 
     if (blank(l) || SEPARATOR.test(l)) continue;
     const ind = indentOf(l);
     if (ind < t) break;
+    // a key hint drawn at the options' indent (antigravity: "  ↑/↓ Navigate · enter Confirm") ends the list
+    if (ind === t && /^(?:↑\/↓|↑↓)\s*(?:to\s+)?navigate\b/i.test(l.trim())) break;
     below.push({ kind: ind === t ? "opt" : "desc", text: l.trim(), selected: false });
   }
   // after the options: a setting row (←/→), a note about it, the key hint

@@ -5,8 +5,13 @@
 
 export const NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 
-export type AgentKind = "claude" | "codex" | "omp" | "gemini";
-export const AGENT_KINDS: readonly AgentKind[] = ["claude", "codex", "omp", "gemini"];
+export type AgentKind = "claude" | "codex" | "omp" | "gemini" | "antigravity";
+export const AGENT_KINDS: readonly AgentKind[] = ["claude", "codex", "omp", "gemini", "antigravity"];
+/**
+ * The kinds offered when a new agent is started from the UI. gemini is left out (2026-12-10: the user moved to
+ * Antigravity); its sessions that exist are still shown and driven.
+ */
+export const NEW_AGENT_KINDS: readonly AgentKind[] = AGENT_KINDS.filter((k) => k !== "gemini");
 
 export type AgentStatus = "starting" | "idle" | "working" | "blocked" | "done" | "unknown" | "exited";
 
