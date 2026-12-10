@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArchivedSection } from "./Archive";
 import type { Attention, HPane, HerdrModel, TeamState, TeamSummary } from "@af/core";
 import { isApproval } from "@af/core";
-import { APP_LABEL, api, failed, notify as notifyUser, useStore } from "./store";
+import { APP_LABEL, api, failed, notify as notifyUser, useSel } from "./store";
 import { OpenButtons } from "./Viewers";
 
 const KIND_LABEL: Record<Attention["kind"], string> = {
@@ -398,7 +398,7 @@ function NeedsYou({
     const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
   }, []);
-  const { dispatchers } = useStore();
+  const dispatchers = useSel((s) => s.dispatchers);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const online = (p: HPane) => {
     const m = herdr?.machines.find((x) => x.id === p.machine);
@@ -605,7 +605,8 @@ function NeedsYou({
 
 /** How documents agents hand over open: by themselves or with a click, and in which app for each kind of file. */
 function OpenSettingsMenu({ onClose }: { onClose: () => void }) {
-  const { openSettings: s, apps } = useStore();
+  const s = useSel((x) => x.openSettings);
+  const apps = useSel((x) => x.apps);
   const set = (patch: Record<string, unknown>) => api("POST", "/open-settings", { settings: patch, run: undefined }).catch(failed("Could not save the setting"));
   if (!s) return null;
   const choice = (key: "markdown" | "text" | "document", label: string, options: ("vscode" | "obsidian" | "default")[]) => (

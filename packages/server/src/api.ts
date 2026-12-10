@@ -1,6 +1,7 @@
 // HTTP API. The same routes are served on the Unix socket (for the af CLI and agents) and on
 // 127.0.0.1 (for the web UI, behind a token). WebSocket pushes run events and terminal frames.
 
+import { ModelDiffer } from "@af/core";
 import { adapterOf } from "./agents-kit/index.ts";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -664,9 +665,18 @@ export function serve(o: Teams, w: Workspaces, opts: { sock: string; port: numbe
   if (opts.watchDocs !== false) watchDocuments(w, access);
   watchTakeBacks(w, access);
   const clients = new Set<import("bun").ServerWebSocket<WsData>>();
-  const herdrPush = () => JSON.stringify({ type: "herdr", model: w.model, views: w.views, queue: w.queue, dispatchers: dispatchers(), archived: archive.list() } satisfies ServerPush);
+  // the whole model to a page that connects, then only what changed, by entity (core model-patch.ts)
+  const differ = new ModelDiffer();
+  const modelNow = () => ({ model: w.model, views: w.views, queue: w.queue, dispatchers: dispatchers(), archived: archive.list() });
+  const herdrPush = () => {
+    const now = modelNow();
+    differ.diff(now); // what this page gets is the base of the next patch
+    return JSON.stringify({ type: "herdr", ...now, rev: differ.rev } satisfies ServerPush);
+  };
   const pushHerdr = () => {
-    const msg = herdrPush();
+    const patch = differ.diff(modelNow());
+    if (!patch) return;
+    const msg = JSON.stringify({ type: "herdr.patch", ...patch } satisfies ServerPush);
     for (const c of clients) c.send(msg);
   };
   w.onChange(pushHerdr);
@@ -756,6 +766,8 @@ export function serve(o: Teams, w: Workspaces, opts: { sock: string; port: numbe
         });
         send({ type: "notices", list: opts.notices.list });
         send(deliveriesPush());
+        // pages connected already get the same changes as a patch first, so every page is at the same revision
+        pushHerdr();
         ws.send(herdrPush());
         clients.add(ws);
       },

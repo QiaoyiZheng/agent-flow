@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { NEW_AGENT_KINDS } from "@af/core";
 import type { AgentKind, HPane } from "@af/core";
 
@@ -10,7 +10,7 @@ interface PlaybookInfo {
   path: string;
   error?: string;
 }
-import { api, getState, useStore, watch, failed } from "./store";
+import { api, getState, useSel, watch, failed } from "./store";
 import { Terminal } from "./Terminal";
 import { RightPanel } from "./TeamPanel";
 import { FileBrowser } from "./Files";
@@ -23,7 +23,13 @@ import { CloseIdleButton, ProcessesButton } from "./Processes";
 const params = new URLSearchParams(location.search);
 
 export function App() {
-  const { connected, teams, team, herdr, views } = useStore();
+  const connected = useSel((s) => s.connected);
+  const teams = useSel((s) => s.teams);
+  const team = useSel((s) => s.team);
+  // the team's state changes in place (the reducer the server uses): its version says when
+  useSel((s) => (s.team ? s.version : 0));
+  const herdr = useSel((s) => s.herdr);
+  const views = useSel((s) => s.views);
   const [selectedWs, setSelectedWs] = useState<string | undefined>(params.get("ws") ?? undefined);
   const [pastTeam, setPastTeam] = useState<string>();
   /** A team picked in the panel (a nested team, a parent, another team in the workspace). */
@@ -121,7 +127,7 @@ export function App() {
   const pick = [selectedWs ? activeTab[selectedWs] : undefined, routerTab, ws?.activeTabId, tabs[0]?.id].find((id) => id && tabs.some((t) => t.id === id));
   const tabId = pick as string | undefined;
   const layout = tabId ? herdr?.layouts[tabId] : undefined;
-  const panesById = useMemo(() => new Map<string, HPane>((herdr?.panes ?? []).map((p) => [p.id, p])), [herdr]);
+  const panesById = useSel((s) => s.panesById);
   const runAgents = useMemo(
     () => new Map(Object.values(team?.members ?? {}).filter((a) => a.paneId && a.status !== "exited" && !a.team).map((a) => [a.paneId!, { name: a.name, kind: a.kind, role: a.role }])),
     [team, team?.seq],
@@ -175,13 +181,15 @@ export function App() {
     if (n.teamId) setTeamPick(n.teamId);
   };
   const managerPane = team?.meta ? (team.meta.manager.pane ?? (team.meta.manager.member ? team.members[team.meta.manager.member]?.paneId : undefined)) : undefined;
-  const down = useMemo(() => new Map((herdr?.machines ?? []).filter((m) => !m.local && m.state !== "online").map((m) => [m.id, { label: m.label, error: m.error }])), [herdr]);
+  const down = useMemo(() => new Map((herdr?.machines ?? []).filter((m) => !m.local && m.state !== "online").map((m) => [m.id, { label: m.label, error: m.error }])), [herdr?.machines]);
+  // the same function while the workspace is the same: panes are not drawn again for it (Layout.tsx PaneView)
+  const onFocus = useCallback((p: string) => void (selectedWs && setFocused((f) => (f[selectedWs] === p ? f : { ...f, [selectedWs]: p }))), [selectedWs]);
   const ctx: PaneCtx = {
     down,
     panes: panesById,
     views,
     focused: focusedPane,
-    onFocus: (p) => selectedWs && setFocused((f) => ({ ...f, [selectedWs]: p })),
+    onFocus,
     runAgents,
     leadPane: undefined, // routers are named router; a session that hands out work is not a member
   };

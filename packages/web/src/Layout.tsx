@@ -3,7 +3,7 @@
 
 import { AGENT_KINDS, NEW_AGENT_KINDS } from "@af/core";
 import { archivePane } from "./Archive";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import type { AgentKind, HPane, LayoutNode, ViewRec } from "@af/core";
 import { api, failed } from "./store";
 import { Terminal } from "./Terminal";
@@ -72,7 +72,21 @@ function Node({ node, path, tabId, ctx }: { node: LayoutNode; path: boolean[]; t
   );
 }
 
-function PaneView({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
+/**
+ * One pane. Drawn again only when what it shows changed: its own pane, viewer, name, focus, or its machine's
+ * connection. (The model keeps unchanged panes the same objects: core model-patch.ts.)
+ */
+const PaneView = memo(PaneViewInner, (a, b) => {
+  const id = a.paneId;
+  if (id !== b.paneId) return false;
+  const x = a.ctx;
+  const y = b.ctx;
+  const ra = x.runAgents.get(id);
+  const rb = y.runAgents.get(id);
+  return x.panes.get(id) === y.panes.get(id) && x.views[id] === y.views[id] && (x.focused === id) === (y.focused === id) && x.down === y.down && x.leadPane === y.leadPane && ra?.name === rb?.name && ra?.kind === rb?.kind && x.onFocus === y.onFocus;
+});
+
+function PaneViewInner({ paneId, ctx }: { paneId: string; ctx: PaneCtx }) {
   const p = ctx.panes.get(paneId);
   const view = ctx.views[paneId];
   const runAgent = ctx.runAgents.get(paneId);

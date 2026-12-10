@@ -483,7 +483,9 @@ export type ServerPush =
    * agents it starts for them "<id>-<name>" in Herdr: a pane whose agent is named so was dispatched by a session, and
    * that session deals with its result.
    */
-  | { type: "herdr"; model: HerdrModel; views: Record<string, ViewRec>; queue: Record<string, QueuedMessage[]>; dispatchers?: string[]; archived?: ArchivedAgent[] }
+  | { type: "herdr"; model: HerdrModel; views: Record<string, ViewRec>; queue: Record<string, QueuedMessage[]>; dispatchers?: string[]; archived?: ArchivedAgent[]; rev?: number }
+  /** What changed in the model since revision `base` (model-patch.ts). A page whose revision is another one reconnects. */
+  | ({ type: "herdr.patch" } & import("./model-patch.ts").ModelPatch)
   /** more: earlier conversation exists; it comes as chat.prepend when asked for with chat.more. */
   | { type: "chat.reset"; id: string; source: ChatSource | null; reason?: string; ops: ChatOp[]; more?: boolean }
   | { type: "chat.prepend"; id: string; ops: ChatOp[]; more: boolean }

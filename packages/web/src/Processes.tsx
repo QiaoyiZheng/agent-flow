@@ -4,7 +4,7 @@
 
 import { AGENT_KINDS } from "@af/core";
 import { useEffect, useState } from "react";
-import { api, failed, notify, useStore } from "./store";
+import { api, failed, notify, useSel } from "./store";
 import { kindColor } from "./view";
 
 interface Row {
@@ -41,7 +41,7 @@ const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb}
 
 /** The footer button: how many agents run and how many are stopped; opens the list. */
 export function ProcessesButton({ onGoTo }: { onGoTo: (paneId: string) => void }) {
-  const { herdr } = useStore();
+  const herdr = useSel((s) => s.herdr);
   const [open, setOpen] = useState(false);
   const agents = (herdr?.panes ?? []).filter((p) => p.agent && KINDS.has(p.agent));
   const asleep = agents.filter((p) => p.asleep).length;

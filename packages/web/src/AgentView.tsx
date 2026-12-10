@@ -5,7 +5,7 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChatBlock, ChatEntry, ChatMeta, ChatOp, ChatSource, Delivery, QueuedMessage } from "@af/core";
-import { TOKEN, api, failed, fileUrl, notify, onChat, onReconnect, openIn, send, useStore } from "./store";
+import { TOKEN, api, failed, fileUrl, notify, onChat, onReconnect, openIn, send, useSel } from "./store";
 import { Terminal } from "./Terminal";
 import { drawMermaid, onHighlighterReady, renderMarkdown } from "./markdown";
 import { copyCodeClick, copyText } from "./copy";
@@ -498,7 +498,8 @@ export function AgentView({ paneId, agent, status, background, asleep, exited, f
   // documents this agent handed over (af deliver, or found at the end of its turn): a row of open buttons at the end
   // of the turn they came in, i.e. under the agent's reply, before the next user message. Ones from turns not loaded
   // yet (earlier pages) wait until those are.
-  const { deliveries, teams } = useStore();
+  const deliveries = useSel((s) => s.deliveries);
+  const teams = useSel((s) => s.teams);
   // Refresh (a handoff now) is for the user's own sessions; one that works for a team or on a task gets new work instead
   const isMember = teams.some((t) => !t.stopped && t.memberPanes.includes(paneId));
   // each turn's reply (its text after the turn's last tool call), copied as Markdown with the button under it;
@@ -1445,8 +1446,7 @@ function Composer({
 
 /** Messages agent-flow holds until the agent's turn ends. Each can be steered into the running turn instead. */
 function QueuePanel({ paneId, agent, working, onEdit }: { paneId: string; agent: string; working: boolean; onEdit: (q: QueuedMessage) => void }) {
-  const { queue } = useStore();
-  const list = queue[paneId] ?? [];
+  const list = useSel((s) => s.queue[paneId]) ?? [];
   const [busy, setBusy] = useState<string>();
   if (!list.length) return null;
   const act = (q: QueuedMessage, path: string, then?: (r: any) => void) => {

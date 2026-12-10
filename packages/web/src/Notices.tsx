@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Notice } from "@af/core";
-import { clearNotices, markNoticesSeen, useStore } from "./store";
+import { clearNotices, markNoticesSeen, useSel } from "./store";
 import { ago } from "./view";
 
 const LIFE = { info: 5000, warn: 9000, error: 15000 };
 const ICON = { info: "●", warn: "▲", error: "✕" };
 
 export function Toasts() {
-  const { notices } = useStore();
+  const notices = useSel((s) => s.notices);
   const born = useRef(Date.now());
   const [gone, setGone] = useState<Set<string>>(new Set());
   const [, tick] = useState(0);
@@ -42,7 +42,8 @@ export function Toasts() {
 }
 
 export function NoticesButton() {
-  const { notices, seenNotices } = useStore();
+  const notices = useSel((s) => s.notices);
+  const seenNotices = useSel((s) => s.seenNotices);
   const [open, setOpen] = useState(false);
   const unread = notices.slice(seenNotices).filter((n) => n.level !== "info");
   const worst = unread.some((n) => n.level === "error") ? "error" : unread.length ? "warn" : "";

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type DocHeading, drawMermaid, onHighlighterReady, renderDiagram, renderDoc } from "./markdown";
 import { FileBrowser } from "./Files";
-import { APP_LABEL, TOKEN, api, appsFor, fileUrl, failed, openIn, useStore } from "./store";
+import { APP_LABEL, TOKEN, api, appsFor, fileUrl, failed, openIn, useSel } from "./store";
 import { copyCodeClick } from "./copy";
 import { ago } from "./view";
 
@@ -19,7 +19,7 @@ const getHighlighter = () =>
 const tidy = (p: string) => p.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, "~");
 
 function Bar({ path, machine, children }: { path: string; machine?: string; children?: React.ReactNode }) {
-  const { herdr } = useStore();
+  const herdr = useSel((s) => s.herdr);
   const on = machine && machine !== "local" ? (herdr?.machines.find((m) => m.id === machine)?.label ?? machine) : undefined;
   return (
     <div className="bar">
@@ -246,7 +246,8 @@ export function WebView({ url }: { url: string }) {
 
 /** Open buttons for a file: its app first (from the settings), then the others that fit. */
 export function OpenButtons({ path, remote, pane, delivery, big }: { path: string; remote?: boolean; pane?: string; delivery?: string; big?: boolean }) {
-  useStore(); // re-render when the settings or the apps arrive
+  useSel((s) => s.openSettings); // re-render when the settings or the apps arrive
+  useSel((s) => s.apps);
   const apps = appsFor(path, remote);
   return (
     <span className={`open-btns ${big ? "big" : ""}`}>

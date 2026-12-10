@@ -1,7 +1,7 @@
 // Client state: one WebSocket to the af server. Team state is rebuilt with the same reducer the server uses.
 
-import { useSyncExternalStore } from "react";
-import { type ArchivedAgent, type ClientPush, type Delivery, type HerdrModel, type Notice, type OpenAppName, type OpenSettings, type QueuedMessage, type ServerPush, type TeamState, type TeamSummary, type ViewRec, applyTeam } from "@af/core";
+import { useRef, useSyncExternalStore } from "react";
+import { type ArchivedAgent, type ClientPush, type Delivery, type HerdrModel, type Notice, type OpenAppName, type OpenSettings, type QueuedMessage, type ServerPush, type TeamState, type TeamSummary, type ViewRec, applyModelPatch, applyTeam } from "@af/core";
 
 const params = new URLSearchParams(location.search);
 export const TOKEN = params.get("token") ?? localStorage.getItem("af-token") ?? "";
@@ -28,6 +28,10 @@ interface State {
   queue: Record<string, QueuedMessage[]>;
   /** Ids of teams and old runs: agents named "<id>-…" were dispatched by a session (see ServerPush herdr). */
   dispatchers: string[];
+  /** The model's revision (ServerPush herdr / herdr.patch). */
+  rev: number;
+  /** Panes by id (the same objects as herdr.panes). */
+  panesById: Map<string, HerdrModel["panes"][number]>;
   /** Agents put away (their panes closed), newest first. */
   archived: ArchivedAgent[];
   /** Documents agents handed over (af deliver), how they open, and which apps this Mac has. */
@@ -40,7 +44,7 @@ interface State {
   seenNotices: number;
 }
 
-let state: State = { connected: false, teams: [], version: 0, views: {}, queue: {}, dispatchers: [], archived: [], deliveries: [], apps: {}, notices: [], seenNotices: 0 };
+let state: State = { connected: false, teams: [], version: 0, views: {}, queue: {}, dispatchers: [], archived: [], rev: 0, panesById: new Map(), deliveries: [], apps: {}, notices: [], seenNotices: 0 };
 const subs = new Set<() => void>();
 const termSubs = new Map<string, TermListener>();
 let ws: WebSocket | undefined;
@@ -103,8 +107,15 @@ function connect() {
         set({ deliveries: m.list, openSettings: m.settings, apps: m.apps });
         break;
       case "herdr":
-        set({ herdr: m.model, views: m.views, queue: m.queue ?? {}, dispatchers: m.dispatchers ?? state.dispatchers, archived: m.archived ?? [] });
+        set({ herdr: m.model, views: m.views, queue: m.queue ?? {}, dispatchers: m.dispatchers ?? state.dispatchers, archived: m.archived ?? [], rev: m.rev ?? 0, panesById: new Map(m.model.panes.map((p) => [p.id, p])) });
         break;
+      case "herdr.patch": {
+        // not the revision this page has (a change was missed): connect again for the whole model
+        if (!state.herdr || m.base !== state.rev) return void ws?.close();
+        const next = applyModelPatch({ model: state.herdr, views: state.views, queue: state.queue, dispatchers: state.dispatchers, archived: state.archived }, m);
+        set({ herdr: next.model, views: next.views, queue: next.queue, dispatchers: next.dispatchers, archived: next.archived, rev: m.rev, ...(next.model.panes !== state.herdr.panes ? { panesById: new Map(next.model.panes.map((p) => [p.id, p])) } : {}) });
+        break;
+      }
       case "snapshot":
         if (m.team === state.teamId) set({ team: m.state });
         break;
@@ -144,6 +155,20 @@ const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 /** The whole client state. `state` is replaced (never mutated in place) on every change, so this re-renders correctly. */
 export function useStore(): State {
   return useSyncExternalStore(subscribe, () => state);
+}
+
+/**
+ * One part of the client state: the component draws again only when that part changed (`same` says when two
+ * values are the same; default: the same object).
+ */
+export function useSel<T>(pick: (s: State) => T, same: (a: T, b: T) => boolean = Object.is): T {
+  const last = useRef<{ value: T } | undefined>(undefined);
+  return useSyncExternalStore(subscribe, () => {
+    const value = pick(state);
+    if (last.current && same(last.current.value, value)) return last.current.value;
+    last.current = { value };
+    return value;
+  });
 }
 
 export const getState = () => state;

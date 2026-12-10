@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ArchivedAgent } from "@af/core";
 import { ARCHIVE_PREFIX } from "@af/core";
 import { ReadOnlyChat } from "./AgentView";
-import { api, failed, notify, useStore } from "./store";
+import { api, failed, notify, useSel } from "./store";
 import { ago, basename, kindColor } from "./view";
 
 interface Settings {
@@ -21,7 +21,7 @@ export function archivePane(pane: string, name: string) {
 }
 
 export function ArchivedSection({ selectedWs, onRestored }: { selectedWs?: string; onRestored: (paneId: string) => void }) {
-  const archived = useStore().archived;
+  const archived = useSel((s) => s.archived);
   const [open, setOpen] = useState(() => localStorage.getItem("af-archived-open") === "1");
   const [query, setQuery] = useState("");
   const [showing, setShowing] = useState<string>();

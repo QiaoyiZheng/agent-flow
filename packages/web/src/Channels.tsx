@@ -5,11 +5,11 @@
 
 import { useEffect, useState } from "react";
 import type { Channel, ChannelEnd, ChannelMessage, HPane } from "@af/core";
-import { api, failed, notify, useStore } from "./store";
+import { api, failed, notify, useSel } from "./store";
 import { kindColor } from "./view";
 
 export function ChannelsTab({ workspace, panes, onGoTo }: { workspace?: string; panes: Map<string, HPane>; onGoTo: (pane: string) => void }) {
-  const { herdr } = useStore();
+  const herdr = useSel((s) => s.herdr);
   const [list, setList] = useState<Channel[]>();
   const [open, setOpen] = useState<string>();
   const [adding, setAdding] = useState(false);
