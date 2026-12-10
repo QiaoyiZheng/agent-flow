@@ -9,6 +9,8 @@
 // Every change is an event in teams/<id>/events.jsonl (packages/core/src/team.ts replays them), written before the
 // side effect it stands for is done, so a restart neither loses nor repeats work.
 
+import { watchMember, waitsOnScreen, promptItem, turnMark, userTalked, isContextMessage, typedByUs, turnEnded, mirror, ticketDirFor, taskMessage, tellManager } from "./team-watch.ts";
+import { keepReason, detach, dropMessage, sendOnChannel, closeMember, memberAt, archiveBlock, markArchived, unmarkArchived, placeArchived, memberRestored, unarchive, closeFinished, idleMembers, talkedAt, talkedWith, closeIdleMember } from "./team-members.ts";
 import { adapterFor, adapterOf } from "./agents-kit/index.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -110,7 +112,7 @@ export function noticeOptions(o: Overlay | undefined): { label: string; key: str
 
 export type Who = { kind: "member" | "router"; team: string; member: string; pane?: string } | { kind: "pane"; pane: string } | { kind: "user" };
 
-interface Team {
+export interface Team {
   id: string;
   dir: string;
   state: TeamState;
@@ -138,18 +140,18 @@ const USER = "user";
 const SNAPSHOT_EVERY = 500;
 
 export class Teams {
-  private teams = new Map<string, Team>();
+  teams = new Map<string, Team>();
   private listeners = new Set<(team: string, ev: TeamEvent) => void>();
   private ticking = false;
   private timer?: ReturnType<typeof setInterval>;
   /** team -> member -> when the user last talked with it (from the team's events: "the user talked with it"). */
-  private talks = new Map<string, Map<string, string>>();
+  talks = new Map<string, Map<string, string>>();
   /** team -> an edit of its project context not sent yet, and since when the file has had that text (ms). */
   private contextEdits = new Map<string, { text: string; since: number }>();
   private pending = new Set<Promise<unknown>>();
   private snapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private now: () => string;
-  private clock: () => number;
+  now: () => string;
+  clock: () => number;
 
   constructor(readonly opts: TeamsOptions) {
     this.now = opts.now ?? (() => new Date().toISOString());
@@ -193,7 +195,7 @@ export class Teams {
     return { id, dir: join(this.opts.home, "teams", id), state, starting: new Set(), sizes: new Map(), asked: new Map(), reminded: new Set(), gone: new Map(), looked: new Map(), typing: new Map(), placedAt: new Map() };
   }
 
-  private emit(t: Team, ev: TeamEvent) {
+  emit(t: Team, ev: TeamEvent) {
     const full = { ...ev, seq: t.state.seq + 1 } as TeamEvent;
     appendFileSync(join(t.dir, "events.jsonl"), JSON.stringify(full) + "\n");
     applyTeam(t.state, full);
@@ -275,7 +277,7 @@ export class Teams {
     return t;
   }
 
-  private managerPane(t: Team) {
+  managerPane(t: Team) {
     const m = t.state.meta!;
     return m.manager.pane ?? (m.manager.member ? t.state.members[m.manager.member]?.paneId : undefined);
   }
@@ -393,16 +395,16 @@ export class Teams {
   }
 
   /** agent.md as a session on `machine` reads it (the af command there). */
-  private agentMd(t: Team, machine?: string) {
+  agentMd(t: Team, machine?: string) {
     return agentMdText(t.state.meta?.mode === "router" ? "router" : "direct", this.publishedContext(t), this.afPathOn(machine));
   }
 
-  private writeAgentMd(t: Team) {
+  writeAgentMd(t: Team) {
     writeFileSync(contextFiles(t.dir).agentMd, this.agentMd(t));
   }
 
   /** agent.md where a session on `machine` reads it: here, or its copy in that machine's ~/.agent-flow. */
-  private agentMdFor(t: Team, machine?: string) {
+  agentMdFor(t: Team, machine?: string) {
     const f = contextFiles(t.dir).agentMd;
     return machine && machine !== "local" ? hostPathOf(this.host(machine), this.opts.home, f) : f;
   }
@@ -522,7 +524,7 @@ export class Teams {
   private remotePath = new Map<string, string>();
 
   /** Env for an agent agent-flow starts: members with a protocol know who they are; plain ones are known by their pane. */
-  private async env(t: Team, host: Host, member?: string): Promise<Record<string, string>> {
+  async env(t: Team, host: Host, member?: string): Promise<Record<string, string>> {
     const who: Record<string, string> = member ? { AF_TEAM: t.id, AF_AGENT: member } : {};
     if (host.local) return { ...who, AF_SOCK: this.opts.sock, AF_OUT: join(t.dir, "out"), PATH: `${this.opts.binDir}:${process.env.PATH ?? ""}` };
     // a remote machine: its af (a script that reaches this server through the SSH connection) goes first on its PATH
@@ -538,7 +540,7 @@ export class Teams {
    * A new tab for a member on `host`: in the manager's workspace when it is on the same machine, else in the team's
    * workspace on that machine (made with the first member there, who then gets its first pane).
    */
-  private async tabFor(t: Team, host: Host, name: string, cwd: string, env: Record<string, string>) {
+  async tabFor(t: Team, host: Host, name: string, cwd: string, env: Record<string, string>) {
     const meta = t.state.meta!;
     let ws = (meta.machine ?? "local") === host.machine ? meta.workspace : meta.workspaces?.[host.machine];
     if (ws && (meta.machine ?? "local") !== host.machine && !this.opts.w.model.workspaces.some((w) => w.id === ws)) ws = undefined; // closed since
@@ -683,7 +685,7 @@ export class Teams {
     }
   }
 
-  private setStatus(t: Team, name: string, status: AgentStatus) {
+  setStatus(t: Team, name: string, status: AgentStatus) {
     const m = t.state.members[name];
     if (m && m.status !== status) this.emit(t, { type: "member.status", at: this.now(), name, status });
   }
@@ -702,7 +704,7 @@ export class Teams {
   // -------------------------------------------------------------------------------------------
   // tickets
 
-  private ticketDir(t: Team, id: string) {
+  ticketDir(t: Team, id: string) {
     return join(t.dir, "tickets", id);
   }
 
@@ -754,7 +756,7 @@ export class Teams {
     this.handleFor(t, id);
   }
 
-  private enqueue(t: Team, item: Omit<QueueItem, "seq" | "state" | "at">) {
+  enqueue(t: Team, item: Omit<QueueItem, "seq" | "state" | "at">) {
     const q: QueueItem = { ...item, text: item.text.trim().slice(0, 4000), seq: (t.state.queue.at(-1)?.seq ?? 0) + 1, state: "queued", at: this.now() };
     this.emit(t, { type: "queue.added", at: q.at, item: q });
     return q;
@@ -766,13 +768,13 @@ export class Teams {
     if (seqs.length) this.emit(t, { type: "queue.handled", at: this.now(), seqs });
   }
 
-  private queueMessage(t: Team, m: Omit<Outgoing, "id" | "at">) {
+  queueMessage(t: Team, m: Omit<Outgoing, "id" | "at">) {
     const msg: Outgoing = { ...m, id: `o${t.state.outbox.length + 1}`, at: this.now() };
     this.emit(t, { type: "message.queued", at: msg.at, message: msg });
     return msg;
   }
 
-  private raise(t: Team, a: Omit<Attention, "at">) {
+  raise(t: Team, a: Omit<Attention, "at">) {
     if (t.state.attention[a.id]) return;
     this.emit(t, { type: "attention.raised", at: this.now(), attention: { ...a, at: this.now() } });
   }
@@ -1330,295 +1332,40 @@ export class Teams {
     }
   }
 
-  private async watchMember(t: Team, m: Member) {
-    const w = this.opts.w;
-    // a member on a machine that is not connected right now: nothing can be known or done until it is back
-    if (m.machine && m.machine !== "local" && w.model.machines.find((x) => x.id === w.primaryOf(m.machine!))?.state !== "online") return;
-    const p = w.model.panes.find((x) => x.id === m.paneId);
-    const now = this.clock();
-    // a pane just made on another machine shows up in Herdr's model a few seconds later
-    if (!p && now - (t.placedAt.get(m.name) ?? 0) < 20_000) return;
-    // gone: no pane, or a pane whose agent has exited (twice in a row: Herdr's detection can blink)
-    if (!p || !p.agent) {
-      if (m.status === "exited") return;
-      const n = (t.gone.get(m.name) ?? 0) + 1;
-      t.gone.set(m.name, n);
-      if (n < 2) return;
-      this.setStatus(t, m.name, "exited");
-      const k = currentTicket(t.state, m.name) ?? waitingTickets(t.state, m.name)[0];
-      if (k) this.enqueue(t, { kind: "exited", ticket: k.id, from: m.name, text: `${m.name} (${m.kind}) exited${p ? " (its terminal is a shell now)" : " (its pane was closed)"} while on ${k.id}. Give the work to a new member if it should go on.` });
-      return;
-    }
-    t.gone.delete(m.name);
-    const status = toStatus(p.agentStatus);
-    if (m.status !== status && !(m.status === "blocked" && status === "unknown")) this.setStatus(t, m.name, status);
-    const k = currentTicket(t.state, m.name);
-
-    // a question on screen: a task question goes to the manager; a permission prompt is the user's (Needs you)
-    if (p.asking || p.agentStatus === "blocked") {
-      const screen = await w.screenState(m.paneId!).catch(() => ({}) as { menu?: Menu; overlay?: Overlay });
-      const menu = screen.menu;
-      const notice = (screen.overlay?.lines ?? []).filter((l) => l.trim()).join(" ");
-      const question = (menu ? [...menu.question, ...(menu.code ?? [])].join(" ") : (p.asking ?? notice)).replace(/\s+/g, " ").trim();
-      const approval = !menu || isApproval(question) || isApproval(menu.options.map((o) => o.label).join(" "));
-      const about = k ?? waitingTickets(t.state, m.name)[0];
-      // once per question, also across restarts: an item about the same question since it appeared (the pane's status
-      // changed when the dialog came up, and that time is kept across restarts)
-      const since = p.statusAt ? Date.parse(p.statusAt) : 0;
-      const known = t.state.queue.some((q) => q.from === m.name && (q.kind === "asking" || q.kind === "approval") && q.text.includes(firstLine(question, 200)) && (q.state !== "handled" || Date.parse(q.at) >= since));
-      if (about && question && t.asked.get(m.name) !== question && !known) {
-        t.asked.set(m.name, question);
-        if (!approval && k) this.enqueue(t, { kind: "asking", ticket: k.id, from: m.name, text: question, options: menu!.options.map((o) => o.label) });
-        // a permission or trust prompt, or a notice: the user's, unless they let the manager answer those
-        else this.promptItem(t, m, about.id, question, screen);
-      }
-      return;
-    }
-    if (t.asked.has(m.name)) {
-      // answered (by the manager, or the user on its card): an item nobody took is out of date
-      t.asked.delete(m.name);
-      const stale = t.state.queue.filter((q) => (q.kind === "asking" || q.kind === "approval") && q.from === m.name && q.state === "queued").map((q) => q.seq);
-      if (stale.length) this.emit(t, { type: "queue.handled", at: this.now(), seqs: stale });
-    }
-
-    // working again after its ticket was closed, with nothing new for it: it went on by itself (a background task
-    // woke it, or someone typed to it). Open the ticket again, so its next result reaches the manager.
-    if (status === "working" && !k && !waitingTickets(t.state, m.name).length && !pendingMessages(t.state, m.name).length) {
-      const last = ticketList(t.state).filter((x) => x.assignee === m.name).at(-1);
-      const since = p.statusAt ? Date.parse(p.statusAt) : now;
-      if (last && last.status === "closed" && last.outcome === "done" && !last.team && last.closedAt && since > Date.parse(last.closedAt))
-        this.emit(t, { type: "ticket.resumed", at: this.now(), id: last.id });
-    }
-
-    // working: is the conversation still growing?
-    if (status === "working") {
-      if (k && k.status === "working" && this.opts.peek) {
-        const seen = t.sizes.get(m.name);
-        if (!seen || now - seen.at >= 30_000) {
-          const pk = await this.opts.peek(m.paneId!).catch(() => undefined);
-          const size = pk?.size;
-          if (!seen || seen.size !== size) t.sizes.set(m.name, { size, since: now, at: now });
-          else {
-            seen.at = now;
-            if (now - seen.since >= (this.opts.stuckMs ?? 600_000) && seen.reported !== seen.since) {
-              seen.reported = seen.since;
-              const screen = await w.read(m.paneId!, 12).catch(() => "");
-              this.enqueue(t, { kind: "stuck", ticket: k.id, from: m.name, text: `${m.name} has been working for ${Math.round((now - seen.since) / 60_000)} min without writing to its conversation. Its screen ends with:\n${screen.trimEnd()}` });
-            }
-          }
-        }
-      }
-      t.typing.delete(m.name);
-      return;
-    }
-    t.sizes.delete(m.name);
-    if (!w.isFree(m.paneId!)) return;
-    const typed = t.typing.get(m.name);
-    if (typed && now - typed < 15_000) return;
-    t.typing.delete(m.name);
-    const changed = p.statusAt ? Date.parse(p.statusAt) : 0;
-    const settled = !changed || now - changed >= (this.opts.settleMs ?? 6000);
-
-    // a turn that ended since the ticket was last dealt with: done or idle and no longer waiting on background work
-    // (a Monitor, a background command): Workspaces.settled. Waiting on background work is not the end of the job.
-    if (k && k.status === "working" && changed > this.turnMark(t, k) && settled && w.settled(m.paneId!) && t.looked.get(m.name) !== changed) {
-      // a notice or a question on its screen (Herdr can report "done" while one is up, and the question check runs
-      // only every few seconds): it waits for an answer, it has not finished. Looked at once per status change.
-      if (await this.waitsOnScreen(t, m, k)) {
-        t.looked.set(m.name, changed);
-        return;
-      }
-      if (await this.turnEnded(t, m, k, changed)) return;
-    }
-    if (!settled) return;
-
-    // something to type in: a message first (a follow-up, an answer, the router's brief), else its next ticket. A
-    // change of the project context does not wake a session stopped for being idle: it gets it when it is back.
-    const msg = pendingMessages(t.state, m.name).find((x) => !(x.kind === "context" && p.asleep));
-    if (msg) {
-      if (msg.kind === "context" && m.machine && m.machine !== "local") {
-        const host = this.host(m.machine);
-        await host.writeFile(this.agentMdFor(t, m.machine), this.agentMd(t, m.machine));
-      }
-      if (await this.type(t, m, msg.text)) {
-        this.emit(t, { type: "message.delivered", at: this.now(), id: msg.id });
-        if (msg.ticket && (msg.kind === "tell" || msg.kind === "reply" || msg.kind === "continue")) {
-          const tk = t.state.tickets[msg.ticket];
-          if (tk && tk.status === "submitted" && msg.kind === "tell") this.emit(t, { type: "ticket.reopened", at: this.now(), id: tk.id });
-        }
-      }
-      return;
-    }
-    if (!k) {
-      const next = waitingTickets(t.state, m.name)[0];
-      if (next) {
-        try {
-          this.writeAgentMd(t); // its first part is agent-flow's: as this version of agent-flow writes it
-          await this.mirror(t, m, next);
-          const text = this.taskMessage(t, m, next);
-          if (await this.type(t, m, text, true)) this.emit(t, { type: "ticket.delivered", at: this.now(), id: next.id });
-        } catch (e) {
-          if (next.deliveryError !== (e as Error).message) this.emit(t, { type: "ticket.delivery_failed", at: this.now(), id: next.id, error: (e as Error).message });
-        }
-      }
-    }
+  async watchMember(t: Team, m: Member) {
+    return watchMember(this, t, m);
   }
 
-  /**
-   * Whether a member that looks finished shows a question or a notice instead (claude's notices, like the one about
-   * auto mode billing, wait for Enter; Herdr may call that "done"). If so, its manager hears it once: a question
-   * about the task it may answer (af answer); anything else is the user's, so it only hears that the member waits.
-   */
-  private async waitsOnScreen(t: Team, m: Member, k: Ticket): Promise<boolean> {
-    const st = await this.opts.w.screenState(m.paneId!).catch(() => ({}) as { menu?: undefined; overlay?: undefined });
-    if (!st.menu && !st.overlay) return false;
-    const text = st.menu
-      ? [...st.menu.question, ...(st.menu.code ?? [])].join(" ").replace(/\s+/g, " ").trim()
-      : (st.overlay!.lines ?? []).filter((l) => l.trim()).join(" ").replace(/\s+/g, " ").trim();
-    const head = firstLine(text, 200);
-    const known = t.state.queue.some((q) => q.from === m.name && (q.kind === "asking" || q.kind === "approval") && q.text.includes(head) && q.state !== "handled");
-    if (known || !head) return true;
-    t.asked.set(m.name, text);
-    const approval = !st.menu || isApproval(text) || isApproval(st.menu.options.map((o) => o.label).join(" "));
-    if (!approval) this.enqueue(t, { kind: "asking", ticket: k.id, from: m.name, text, options: st.menu!.options.map((o) => o.label) });
-    else this.promptItem(t, m, k.id, text, st, true);
-    return true;
+  async waitsOnScreen(t: Team, m: Member, k: Ticket): Promise<boolean> {
+    return waitsOnScreen(this, t, m, k);
   }
 
-  /**
-   * The queue item for a permission or trust prompt, or a notice, on a member's screen. They are the user's (Needs
-   * you shows them): the manager hears only that the member waits. When the user lets the manager answer them
-   * (delegate), the item has the options and how to answer.
-   */
-  private promptItem(t: Team, m: Member, ticket: string, text: string, st: { menu?: Menu; overlay?: Overlay }, unfinished = false) {
-    const head = firstLine(text, 200);
-    const what = st.menu ? "prompt" : "notice";
-    const options = st.menu ? st.menu.options.map((o) => o.label) : noticeOptions(st.overlay).map((o) => o.label);
-    if (t.state.meta!.delegate && options.length)
-      this.enqueue(t, {
-        kind: "approval",
-        ticket,
-        from: m.name,
-        text: `A ${what} on its screen: "${head}". The user lets you answer prompts like this for them (folder trust, permissions, notices): answer as they would. Allow what its task needs; anything destructive or outside the task, leave to them (af queue done <seq>: it stays in their Needs you).${unfinished ? " It has not finished its task." : ""}`,
-        options,
-      });
-    else
-      this.enqueue(t, {
-        kind: "approval",
-        ticket,
-        from: m.name,
-        text: `Waiting for the user to answer a ${what} on its screen: "${head}". Only the user can answer it (in agent-flow, on that session's pane, or in their Needs you); do not answer it yourself.${unfinished ? " It has not finished its task." : ""}`,
-      });
+  promptItem(t: Team, m: Member, ticket: string, text: string, st: { menu?: Menu; overlay?: Overlay }, unfinished = false) {
+    return promptItem(this, t, m, ticket, text, st, unfinished);
   }
 
-  /** When the ticket's current turn of work began: a turn that ended after it is new. */
-  private turnMark(t: Team, k: Ticket) {
-    const sent = t.state.outbox.filter((o) => o.ticket === k.id && o.delivered).map((o) => Date.parse(o.delivered!));
-    return Math.max(lastTurnMark(t.state, k), ...sent);
+  turnMark(t: Team, k: Ticket) {
+    return turnMark(this, t, k);
   }
 
-  /**
-   * Whether the turn that just ended was the user's: its ticket opened again by itself after its result was taken
-   * (ticket.resumed), and the last message in its conversation is one agent-flow did not type, written after that
-   * result was taken. (A background task that wakes it adds no message: its last one is then agent-flow's, or older.)
-   */
-  private userTalked(t: Team, m: Member, k: Ticket, pk: Peek | undefined) {
-    if (!k.resumed || pk?.lastUser === undefined || !pk.lastUser.trim()) return false;
-    const at = pk.lastUserAt ? Date.parse(pk.lastUserAt) : NaN;
-    if (k.resumedAfter && !Number.isNaN(at) && at < Date.parse(k.resumedAfter)) return false;
-    return !this.typedByUs(t, m, pk.lastUser);
+  userTalked(t: Team, m: Member, k: Ticket, pk: Peek | undefined) {
+    return userTalked(this, t, m, k, pk);
   }
 
-  /** Whether this message is one of agent-flow's notes to the member that the project context changed. */
-  private isContextMessage(t: Team, m: Member, text: string) {
-    const n = (s: string) => s.replace(/\s+/g, " ").trim();
-    const head = n(text).slice(0, 80);
-    return t.state.outbox.some((o) => o.member === m.name && o.kind === "context" && o.delivered && !o.dropped && n(o.text).startsWith(head));
+  isContextMessage(t: Team, m: Member, text: string) {
+    return isContextMessage(this, t, m, text);
   }
 
-  /** Whether agent-flow typed this message to the member (a task, af tell, an answer, "continue"), not the user. */
-  private typedByUs(t: Team, m: Member, text: string) {
-    const n = (s: string) => s.replace(/\s+/g, " ").trim();
-    const got = n(text);
-    const ours = [
-      ...t.state.outbox.filter((o) => o.member === m.name).map((o) => o.text),
-      // the task as written: the message around it was worded otherwise by earlier versions of agent-flow
-      ...ticketList(t.state)
-        .filter((x) => x.assignee === m.name)
-        .map((x) => {
-          try {
-            return readFileSync(join(this.ticketDir(t, x.id), "task.md"), "utf8");
-          } catch {
-            return "";
-          }
-        }),
-      ...ticketList(t.state)
-        .filter((x) => x.assignee === m.name)
-        .map((x) => {
-          try {
-            return this.taskMessage(t, m, x);
-          } catch {
-            return ""; // its task.md is gone
-          }
-        }),
-    ];
-    return ours.some((o) => {
-      const head = n(o).slice(0, 80);
-      return !!head && (got.includes(head) || (got.length >= 12 && n(o).includes(got.slice(0, 80))));
-    });
+  typedByUs(t: Team, m: Member, text: string) {
+    return typedByUs(this, t, m, text);
   }
 
-  /** A member finished a turn on its ticket. Returns true when something was typed (or the turn was dealt with). */
-  private async turnEnded(t: Team, m: Member, k: Ticket, changed: number): Promise<boolean> {
-    const now = this.clock();
-    if (m.protocol === "member" && now - changed < (this.opts.noSubmitMs ?? 20_000)) return false; // it may still submit
-    // waiting for an answer to its question, or about to get a message: not a turn that ended without a result
-    const waiting = t.state.queue.some((q) => q.kind === "ask" && q.from === m.name && q.state !== "handled") || pendingMessages(t.state, m.name).length > 0;
-    if (m.protocol === "member" && waiting) {
-      t.looked.set(m.name, changed);
-      return false;
-    }
-    t.looked.set(m.name, changed);
-    const pk = await this.opts.peek?.(m.paneId!).catch(() => undefined);
-    // a passing API error: tell it to go on, three times at most
-    if (pk?.error && TRANSIENT.test(pk.error)) {
-      const tries = t.state.outbox.filter((o) => o.ticket === k.id && o.kind === "continue").length;
-      if (tries < 3) {
-        this.queueMessage(t, { member: m.name, kind: "continue", ticket: k.id, text: "continue" });
-        return false;
-      }
-      this.enqueue(t, { kind: "error", ticket: k.id, from: m.name, text: `${m.name} keeps failing with: ${firstLine(pk.error, 300)} (told to continue 3 times)` });
-      return true;
-    }
-    // no reply in its conversation (none found, or it stopped before writing one): the end of its screen instead
-    const screen = pk?.reply ? "" : (await this.opts.w.read(m.paneId!, 25).catch(() => "")).trimEnd();
-    const reply = pk?.reply ?? (screen ? `(no reply found in its conversation; its screen ends with:)\n${screen}` : "");
-    // its reply to a change of the project context ("read it"): nothing for its manager
-    if (k.resumed && pk?.lastUser && this.isContextMessage(t, m, pk.lastUser)) {
-      this.emit(t, { type: "ticket.closed", at: this.now(), id: k.id, outcome: "done", note: "read the new project context" });
-      return true;
-    }
-    if (m.protocol === "none" && this.userTalked(t, m, k, pk)) {
-      // the user talked with it after its result was taken: that conversation is theirs, its manager does not hear
-      // each reply. What it changes for the work, the session reports itself (af report, as its task says).
-      this.emit(t, { type: "ticket.closed", at: this.now(), id: k.id, outcome: "done", note: "the user talked with it" });
-      this.talkedAt(t, m.name);
-      this.talks.get(t.id)?.set(m.name, this.now());
-      return true;
-    }
-    if (m.protocol === "none") {
-      const file = join(this.ticketDir(t, k.id), "result.md");
-      writeFileSync(file, `${reply || "(no reply found)"}\n`);
-      this.emit(t, { type: "ticket.submitted", at: this.now(), id: k.id, report: { status: pk?.error ? "failed" : "ready", note: firstLine(reply), auto: true, at: this.now() } });
-      this.enqueue(t, { kind: "turn", ticket: k.id, from: m.name, text: [pk?.error ? `ended with an error: ${firstLine(pk.error, 300)}` : "", reply.slice(0, 400)].filter(Boolean).join("\n"), path: file });
-    } else {
-      this.enqueue(t, { kind: "turn", ticket: k.id, from: m.name, text: `Its last reply:\n${(reply || "(none)").slice(-400)}${pk?.error ? `\nIt ended with an error: ${firstLine(pk.error, 300)}` : ""}\nTell it what to do (af tell ${k.id} "..."), or close the ticket.` });
-    }
-    return true;
+  async turnEnded(t: Team, m: Member, k: Ticket, changed: number): Promise<boolean> {
+    return turnEnded(this, t, m, k, changed);
   }
 
   /** Type into a member or manager pane, unless a question or notice is on its screen. */
-  private async type(t: Team, m: Member | undefined, text: string, rethrow = false): Promise<boolean> {
+  async type(t: Team, m: Member | undefined, text: string, rethrow = false): Promise<boolean> {
     const pane = m?.paneId ?? this.managerPane(t);
     if (!pane) return false;
     try {
@@ -1634,146 +1381,28 @@ export class Teams {
     }
   }
 
-  /** What a member is sent for a ticket. */
-  /**
-   * A member on another machine reads its ticket there: task.md, and the inputs from the team's folder, are copied
-   * to the same place under that machine's ~/.agent-flow before the ticket is typed in.
-   */
-  private async mirror(t: Team, m: Member, k: Ticket) {
-    if (!m.machine || m.machine === "local") return;
-    const host = this.host(m.machine);
-    const dir = this.ticketDir(t, k.id);
-    await host.writeFile(this.agentMdFor(t, m.machine), this.agentMd(t, m.machine));
-    await host.writeFile(hostPathOf(host, this.opts.home, join(dir, "task.md")), readFileSync(join(dir, "task.md"), "utf8"));
-    for (const f of k.inputs)
-      if (f.startsWith(`${t.dir}/`) && existsSync(f)) await host.writeFile(hostPathOf(host, this.opts.home, f), readFileSync(f, "utf8"));
+  async mirror(t: Team, m: Member, k: Ticket) {
+    return mirror(this, t, m, k);
   }
 
-  /** The ticket folder as the member sees it: on its machine. */
-  private ticketDirFor(t: Team, m: Member, id: string) {
-    const dir = this.ticketDir(t, id);
-    return m.machine && m.machine !== "local" ? hostPathOf(this.host(m.machine), this.opts.home, dir) : dir;
+  ticketDirFor(t: Team, m: Member, id: string) {
+    return ticketDirFor(this, t, m, id);
   }
 
-  private taskMessage(t: Team, m: Member, k: Ticket) {
-    const local = this.ticketDir(t, k.id);
-    const task = readFileSync(join(local, "task.md"), "utf8").trim();
-    const dir = this.ticketDirFor(t, m, k.id);
-    const there = (f: string) => (m.machine && m.machine !== "local" ? hostPathOf(this.host(m.machine), this.opts.home, f) : f);
-    // its first ticket: agent.md first (agent-flow's rules for it, and the project context); later ones are told
-    // when the context changes (publishContext)
-    const first = ticketList(t.state).find((x) => x.assignee === m.name)?.id === k.id;
-    const agentMd = this.agentMdFor(t, m.machine);
-    if (m.protocol === "none") {
-      const body = task.length > 1500 ? `Your task is in ${join(dir, "task.md")}. Read it and do it.` : task;
-      const head = first ? `Before you start, read ${agentMd}: how you work with agent-flow, and the project context (you are told when it changes).\n\n` : "";
-      return `${head}${body}\n\n(agent-flow ticket ${k.id}${k.branch ? `, on branch ${k.branch}` : ""}: when you finish, end your reply with a short summary of the result.${first ? "" : ` Your instructions: ${agentMd}.`})`;
-    }
-    const parts = [
-      `[agent-flow] Ticket ${k.id} for you${k.round > 1 ? ` (thread ${k.thread}, round ${k.round})` : ""}: ${k.title}.`,
-      ...(first ? [`Before you start, read ${agentMd} (the project context the router keeps; you are told when it changes).`] : []),
-      `Read ${join(dir, "task.md")} and do it.`,
-      ...(k.inputs.length ? [`Read first: ${k.inputs.map(there).join(", ")}.`] : []),
-      ...(k.note ? [`Router's note: ${k.note}`] : []),
-      `Work in ${m.cwd}.`,
-      `When finished, write ${join(dir, "result.md")}, then run: af submit --status ready --note "<one line>" (or blocked / failed / dropped).`,
-    ];
-    return parts.join(" ");
+  taskMessage(t: Team, m: Member, k: Ticket) {
+    return taskMessage(this, t, m, k);
   }
 
-  /** Tell the manager about new queue items, and remind a router of items it took and left. */
-  private async tellManager(t: Team) {
-    const pane = this.managerPane(t);
-    if (!pane) return;
-    const mgr = t.state.meta!.manager.member ? t.state.members[t.state.meta!.manager.member] : undefined;
-    if (mgr && (t.starting.has(mgr.name) || pendingMessages(t.state, mgr.name).length)) return; // the brief goes first
-    const w = this.opts.w;
-    if (!w.isFree(pane)) return;
-    const p = w.model.panes.find((x) => x.id === pane);
-    const now = this.clock();
-    const changed = p?.statusAt ? Date.parse(p.statusAt) : 0;
-    if (changed && now - changed < Math.min(this.opts.settleMs ?? 6000, 3000)) return; // statuses flicker
-    if (mgr) {
-      const typed = t.typing.get(mgr.name);
-      if (typed && now - typed < 15_000) return;
-    }
-    // a session agent-flow did not start may not have af on its PATH: the full path, on the manager's machine
-    const af = t.state.meta!.mode === "direct" ? this.afPathOn(t.state.meta!.machine) : "af";
-    const waiting = byPriority(queued(t.state));
-    const fresh = waiting.filter((q) => !q.notified);
-    if (waiting.length) {
-      const key = waiting.map((q) => q.seq).join(",");
-      const again = !fresh.length && t.notice && now - t.notice.at >= (this.opts.renotifyMs ?? 30_000) && (!changed || changed <= t.notice.at || now - changed >= (this.opts.renotifyMs ?? 30_000));
-      if (fresh.length || again || (!t.notice && waiting.length)) {
-        if (again && t.notice!.times >= 2) {
-          this.raise(t, { id: "notice", kind: "notice_ignored", text: `${waiting.length} item(s) wait in the queue of ${t.state.meta!.mode === "router" ? "the router" : "this session"}, which has not taken them.` });
-          return;
-        }
-        const text = `[agent-flow] ${waiting.length} new in your queue: ${waiting
-          .slice(0, 4)
-          .map((q) => this.shortItem(t, q))
-          .join("; ")}${waiting.length > 4 ? "; …" : ""}. Run: ${af} queue take`;
-        if (await this.type(t, mgr, text)) {
-          if (fresh.length) this.emit(t, { type: "queue.notified", at: this.now(), seqs: fresh.map((q) => q.seq) });
-          t.notice = { at: now, times: (t.notice?.key === key ? t.notice.times : 0) + 1, key };
-        }
-      }
-      return;
-    }
-    // a router that took items and left some without an action
-    if (t.state.meta!.mode === "router" && (!changed || now - changed >= (this.opts.settleMs ?? 6000))) {
-      const left = takenUnhandled(t.state);
-      const fresh2 = left.filter((q) => !t.reminded.has(q.seq));
-      if (fresh2.length) {
-        for (const q of fresh2) t.reminded.add(q.seq);
-        await this.type(t, mgr, `[agent-flow] You took ${left.length} queue item(s) and did not act on: ${left.map((q) => `#${q.seq}${q.ticket ? ` ${q.ticket}` : ""}`).join(", ")}. Act on each (af ticket open --from / af ticket close / af reply / af answer / af tell / af report), or: af queue done <seq>.`);
-      } else if (left.length && left.every((q) => t.reminded.has(q.seq)))
-        this.raise(t, { id: "unhandled", kind: "unhandled", text: `The router left ${left.length} queue item(s) without acting on them.` });
-    }
+  async tellManager(t: Team) {
+    return tellManager(this, t);
   }
 
-  /**
-   * Why a member's session stays (undefined: it has nothing left to do and may be closed). It stays when it stands
-   * for a whole team, works, has a result not taken yet, has a ticket or a message waiting, or the user has been
-   * talking with it. In a router's team that still runs, the router may give any member more work.
-   */
   keepReason(t: Team, m: Member): string | undefined {
-    const w = this.opts.w;
-    if (m.team) return "a team";
-    const p = w.model.panes.find((x) => x.id === m.paneId);
-    const busy = !!p?.agent && (p.agentStatus === "working" || p.agentStatus === "blocked" || !!p.asking || !!p.background);
-    const mine = ticketList(t.state).filter((k) => k.assignee === m.name);
-    const open = mine.filter((k) => k.status !== "closed");
-    const talking = (w.lastTyped(m.paneId!) ?? 0) > this.clock() - 10 * 60_000; // keys in its terminal just now
-    if (busy) return "working";
-    if (talking) return "the user talks with it";
-    if (t.state.stopped) return undefined; // its team is over: nothing more will come
-    if (t.state.meta?.mode === "router") return m.name === t.state.meta.manager.member ? "the router of a running team" : "its team's router may give it more work";
-    if (open[0]?.status === "submitted") return "its result waits in your queue";
-    if (open.length) return "working";
-    if (pendingMessages(t.state, m.name).length) return "has a message waiting";
-    return undefined;
+    return keepReason(this, t, m);
   }
 
-  /**
-   * Disconnect a member from its manager (the Channels tab): it goes on as an independent session. Its open tickets
-   * close (cancelled), what waits for it or for its manager from it is dropped, and the team does not watch it any
-   * more. Its pane and its agent are not touched. Not for a member that stands for a team, or a team's router.
-   */
   detach(teamId: string, name: string) {
-    const t = this.teams.get(teamId);
-    const m = t?.state.members[name];
-    if (!t || !m) throw new AfError("unknown_member", `no member ${name} in team ${teamId}`, 404);
-    if (m.team) throw new AfError("forbidden", `${name} stands for a whole team: stop that team instead`, 403);
-    if (m.name === t.state.meta?.manager.member) throw new AfError("forbidden", "a team's router cannot be disconnected: stop the team instead", 403);
-    if (m.detached) return { member: name, dropped: 0 };
-    const out = pendingMessages(t.state, m.name).map((o) => o.id);
-    if (out.length) this.emit(t, { type: "message.dropped", at: this.now(), ids: out });
-    const items = t.state.queue.filter((q) => q.from === m.name && q.state !== "handled").map((q) => q.seq);
-    if (items.length) this.emit(t, { type: "queue.handled", at: this.now(), seqs: items });
-    for (const k of ticketList(t.state).filter((x) => x.assignee === m.name && x.status !== "closed")) this.emit(t, { type: "ticket.closed", at: this.now(), id: k.id, outcome: "cancelled", note: "the user disconnected it" });
-    this.emit(t, { type: "member.detached", at: this.now(), name });
-    return { member: name, dropped: out.length + items.length };
+    return detach(this, teamId, name);
   }
 
   /** All teams, for the channel list (channels.ts). */
@@ -1781,201 +1410,67 @@ export class Teams {
     return [...this.teams.values()].filter((t) => t.state.meta).map((t) => ({ id: t.id, state: t.state, manager: this.managerPane(t) }));
   }
 
-  /** Drop one message waiting on a parent channel: one agent-flow will type into a member, or a queue item from it. */
   dropMessage(teamId: string, ref: string) {
-    const t = this.teams.get(teamId);
-    if (!t) throw new AfError("no_team", `no team ${teamId}`, 404);
-    if (/^q\d+$/.test(ref)) {
-      const seq = Number(ref.slice(1));
-      if (!t.state.queue.some((q) => q.seq === seq && q.state !== "handled")) throw new AfError("gone", "that item is not waiting any more", 404);
-      this.emit(t, { type: "queue.handled", at: this.now(), seqs: [seq] });
-    } else {
-      if (!t.state.outbox.some((o) => o.id === ref && !o.delivered)) throw new AfError("gone", "that message is not waiting any more", 404);
-      this.emit(t, { type: "message.dropped", at: this.now(), ids: [ref] });
-    }
-    return { ok: true };
+    return dropMessage(this, teamId, ref);
   }
 
-  /** Send a message along a parent channel: to the member (as af tell would), or into its manager's queue. */
   async sendOnChannel(teamId: string, name: string, toChild: boolean, text: string) {
-    const t = this.teams.get(teamId);
-    const m = t?.state.members[name];
-    if (!t || !m || m.detached) throw new AfError("unknown_member", `no member ${name} in team ${teamId}`, 404);
-    if (!text.trim()) throw new AfError("empty", "nothing to send");
-    if (toChild) {
-      await this.unarchive(m);
-      if (m.status === "exited") throw new AfError("member_exited", `${name} has exited`);
-      const k = currentTicket(t.state, m.name) ?? ticketList(t.state).filter((x) => x.assignee === m.name).at(-1);
-      this.queueMessage(t, { member: m.name, kind: "tell", ticket: k?.id, text: `[agent-flow] From the user: ${text.trim()}` });
-      return { to: name };
-    }
-    const k = currentTicket(t.state, m.name) ?? ticketList(t.state).filter((x) => x.assignee === m.name).at(-1);
-    this.enqueue(t, { kind: "report", ticket: k?.id, from: m.name, text: `(sent by the user on the channel with ${m.name}) ${text.trim()}` });
-    return { to: "its manager's queue" };
+    return sendOnChannel(this, teamId, name, toChild, text);
   }
 
-  /**
-   * Put a member's session away: archived (its pane closes, and work given to it later starts it again on its
-   * conversation), or closed for good when it cannot be archived (its conversation is not known, no archive).
-   * Marked first: a member whose pane closes is otherwise reported as exited.
-   */
   async closeMember(t: Team, m: Member, reason = "finished its work") {
-    if (this.opts.archive) {
-      try {
-        await this.opts.archive(m.paneId!, reason);
-        return;
-      } catch {}
-    }
-    this.setStatus(t, m.name, "exited");
-    await this.opts.w.close(m.paneId!).catch(() => {});
+    return closeMember(this, t, m, reason);
   }
 
   // -------------------------------------------------------------------------------------------
   // archived members (archive.ts keeps what starts them again; here: their place in the team)
 
-  /** The live member whose session is in `pane` (not one that stands for a team). */
   memberAt(pane: string): { team: string; member: string; kind: AgentKind; title?: string } | undefined {
-    for (const t of this.teams.values())
-      for (const m of Object.values(t.state.members))
-        if (m.paneId === pane && m.status !== "exited" && !m.team) return { team: t.id, member: m.name, kind: m.kind, title: ticketList(t.state).filter((k) => k.assignee === m.name).at(-1)?.title };
-    return undefined;
+    return memberAt(this, pane);
   }
 
-  /**
-   * Why the session in `pane` cannot be archived: it hands out work that still goes on (its results would have
-   * nowhere to go), or it routes a running team.
-   */
   archiveBlock(pane: string): string | undefined {
-    for (const t of this.teams.values()) {
-      if (!t.state.meta || t.state.stopped || this.managerPane(t) !== pane) continue;
-      if (t.state.meta.mode === "router") return `it routes team ${t.id}: stop the team first`;
-      const live = Object.values(t.state.members).filter((m) => m.status !== "exited" && !m.detached);
-      if (live.length) return `sessions it started still run (${live.map((m) => m.name).slice(0, 4).join(", ")}): archive or close them first`;
-      if (t.state.queue.some((q) => q.state !== "handled")) return "results wait in its queue";
-    }
-    return undefined;
+    return archiveBlock(this, pane);
   }
 
-  /** The member was archived under `archive`: it has no pane until it is restored. */
   markArchived(teamId: string, name: string, archive: string) {
-    const t = this.teams.get(teamId);
-    if (t?.state.members[name]) this.emit(t, { type: "member.archived", at: this.now(), name, archive });
+    return markArchived(this, teamId, name, archive);
   }
 
-  /** Undo markArchived when the pane could not be closed after all. */
   unmarkArchived(teamId: string, name: string) {
-    const t = this.teams.get(teamId);
-    const m = t?.state.members[name];
-    if (t && m?.archived && m.paneId && m.tabId) this.emit(t, { type: "member.restored", at: this.now(), name, paneId: m.paneId, tabId: m.tabId });
+    return unmarkArchived(this, teamId, name);
   }
 
-  /**
-   * A new tab for an archived member, where its team puts its members (with the member's environment), or
-   * undefined when the team cannot place it (its workspace is closed, its machine away): the archive then finds
-   * another place and calls memberRestored itself.
-   */
   async placeArchived(teamId: string, name: string, cwd: string): Promise<{ paneId: string; tabId: string } | undefined> {
-    const t = this.teams.get(teamId);
-    const m = t?.state.members[name];
-    if (!t || !m || !t.state.meta) return undefined;
-    try {
-      const host = this.host(m.machine);
-      const ws = (t.state.meta.machine ?? "local") === host.machine ? t.state.meta.workspace : t.state.meta.workspaces?.[host.machine];
-      if (!ws || !this.opts.w.model.workspaces.some((x) => x.id === ws)) return undefined;
-      return await this.tabFor(t, host, name, cwd, await this.env(t, host, m.protocol === "none" ? undefined : name));
-    } catch {
-      return undefined;
-    }
+    return placeArchived(this, teamId, name, cwd);
   }
 
-  /** The archived member has a pane again. */
   memberRestored(teamId: string, name: string, place: { paneId: string; tabId: string }) {
-    const t = this.teams.get(teamId);
-    if (!t?.state.members[name]) return;
-    t.gone.delete(name);
-    t.placedAt.set(name, this.clock());
-    this.emit(t, { type: "member.restored", at: this.now(), name, ...place });
+    return memberRestored(this, teamId, name, place);
   }
 
-  /** Work for an archived member: it gets a pane again first (its agent starts when the work is typed in). */
-  private async unarchive(m: Member) {
-    if (!m.archived) return;
-    if (!this.opts.restore) throw new AfError("member_archived", `${m.name} is archived and this server cannot restore it`);
-    await this.opts.restore(m.archived);
+  async unarchive(m: Member) {
+    return unarchive(this, m);
   }
 
-  /**
-   * A main session hands off (handoff.ts): close the sessions it started that have nothing left to do (keepReason).
-   * Returns who was closed, and who goes on (with their tickets).
-   */
   async closeFinished(mainPane: string): Promise<{ closed: string[]; running: { name: string; ticket?: string; title?: string; stage: string }[] }> {
-    const t = this.directTeamOf(mainPane);
-    const out = { closed: [] as string[], running: [] as { name: string; ticket?: string; title?: string; stage: string }[] };
-    if (!t) return out;
-    for (const m of Object.values(t.state.members)) {
-      if (m.status === "exited" || !m.paneId) continue;
-      const why = this.keepReason(t, m) ?? ((await this.talkedWith(t, m)) ? "the user has talked with it" : undefined);
-      if (why) {
-        const mine = ticketList(t.state).filter((k) => k.assignee === m.name);
-        const k = mine.find((x) => x.status !== "closed") ?? mine.at(-1);
-        out.running.push({ name: m.name, ticket: k?.id, title: k?.title, stage: why });
-        continue;
-      }
-      await this.closeMember(t, m);
-      out.closed.push(m.name);
-    }
-    return out;
+    return closeFinished(this, mainPane);
   }
 
-  /** The sessions of all teams (running or over) that have nothing left to do: for the "close idle" button. */
   async idleMembers(): Promise<{ team: string; member: string; pane: string; agent: string; title?: string; talked: boolean }[]> {
-    const found: { t: Team; m: Member }[] = [];
-    for (const t of this.teams.values()) {
-      if (!t.state.meta) continue;
-      for (const m of Object.values(t.state.members)) {
-        if (m.status === "exited" || !m.paneId || !this.opts.w.model.panes.some((p) => p.id === m.paneId && p.agent)) continue;
-        if (!this.keepReason(t, m)) found.push({ t, m });
-      }
-    }
-    const talked = new Map<Member, boolean>();
-    for (let i = 0; i < found.length; i += 8) await Promise.all(found.slice(i, i + 8).map(async ({ t, m }) => talked.set(m, await this.talkedWith(t, m).catch(() => false))));
-    return found.map(({ t, m }) => ({ team: t.id, member: m.name, pane: m.paneId!, agent: m.kind, title: ticketList(t.state).filter((k) => k.assignee === m.name).at(-1)?.title, talked: !!talked.get(m) }));
+    return idleMembers(this);
   }
 
-  /** When the user last talked with a member directly (its turns agent-flow took for theirs: userTalked). */
-  private talkedAt(t: Team, member: string): string | undefined {
-    let map = this.talks.get(t.id);
-    if (!map) {
-      map = new Map();
-      try {
-        for (const line of readFileSync(join(t.dir, "events.jsonl"), "utf8").split("\n")) {
-          if (!line.includes("the user talked with it")) continue;
-          const e = JSON.parse(line);
-          const who = e.type === "ticket.closed" && e.note === "the user talked with it" ? t.state.tickets[e.id]?.assignee : undefined;
-          if (who) map.set(who, e.at);
-        }
-      } catch {}
-      this.talks.set(t.id, map);
-    }
-    return map.get(member);
+  talkedAt(t: Team, member: string): string | undefined {
+    return talkedAt(this, t, member);
   }
 
-  /**
-   * Whether the user has talked with a member's session directly: agent-flow saw it (talkedAt), or its conversation
-   * has a message that neither agent-flow nor its manager typed (before agent-flow told those turns apart).
-   */
   async talkedWith(t: Team, m: Member): Promise<boolean> {
-    if (this.talkedAt(t, m.name)) return true;
-    if (!m.paneId || !this.opts.peek) return false;
-    const pk = await this.opts.peek(m.paneId).catch(() => undefined);
-    return (pk?.userTexts ?? []).some((u) => u.trim() && !u.startsWith("[agent-flow]") && !this.typedByUs(t, m, u));
+    return talkedWith(this, t, m);
   }
 
-  /** Close the member in `pane` of team `team` (idle.ts checked it has nothing left to do). */
   async closeIdleMember(team: string, member: string) {
-    const t = this.teams.get(team);
-    const m = t?.state.members[member];
-    if (t && m?.paneId) await this.closeMember(t, m);
+    return closeIdleMember(this, team, member);
   }
 
   /** Whether the agent in `pane` works for a team: a member (af task, a router's member) or a router. */
@@ -2006,7 +1501,7 @@ export class Teams {
     return home ? `${home}/.agent-flow/bin/af` : "af";
   }
 
-  private shortItem(t: Team, q: QueueItem) {
+  shortItem(t: Team, q: QueueItem) {
     const who = q.from ?? "";
     const what: Record<QueueKind, string> = { user: "new request", ask: "asks a question", asking: "is asking", approval: "waits for the user's approval", stuck: "may be stuck", exited: "exited", error: "error", submit: "submitted", turn: t.state.meta!.mode === "direct" ? "finished" : "stopped without submitting", report: "reported" };
     // a prompt the manager may answer for the user (delegate): its item has the options
@@ -2015,11 +1510,11 @@ export class Teams {
   }
 }
 
-const firstLine = (s: string, n = 100) => {
+export const firstLine = (s: string, n = 100) => {
   const l = (s.split("\n").find((x) => x.trim()) ?? "").replace(/\s+/g, " ").trim();
   return l.length > n ? `${l.slice(0, n - 1)}…` : l;
 };
 
-const toStatus = (s: string): AgentStatus => (s === "idle" || s === "working" || s === "blocked" || s === "done" ? s : "unknown");
+export const toStatus = (s: string): AgentStatus => (s === "idle" || s === "working" || s === "blocked" || s === "done" ? s : "unknown");
 
 const lookOf = (p: HPane | undefined) => (p ? paneLook(p) : undefined);

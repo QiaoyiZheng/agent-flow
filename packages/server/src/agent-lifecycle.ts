@@ -213,7 +213,7 @@ export async function endProcess(w: Workspaces, pane: string, pid: number, agent
  * shell: `bin args` in `cwd` (handoff.ts). Waits until its input box is up (or it asks something).
  */
 export async function replaceAgent(w: Workspaces, pane: string, pid: number, start: { agent: string; bin: string; args: string[]; cwd: string; session?: string }) {
-  if (w.sleepOps.has(pane) || w.wakeOps.has(pane) || w.asleep[pane]) throw new AfError("busy", "w agent is being stopped or started", 409);
+  if (w.sleepOps.has(pane) || w.wakeOps.has(pane) || w.asleep[pane]) throw new AfError("busy", "this agent is being stopped or started", 409);
   const r = w.route(pane);
   await w.endProcess(pane, pid, start.agent);
   if (start.session) w.rememberSession(pane, start.session);
@@ -229,7 +229,7 @@ export async function replaceAgent(w: Workspaces, pane: string, pid: number, sta
 
 export async function putToSleep(w: Workspaces, rec: SleepRecord, pid: number) {
   const pane = rec.pane;
-  if (w.sleepOps.has(pane) || w.wakeOps.has(pane)) throw new AfError("busy", "w agent is being stopped or started", 409);
+  if (w.sleepOps.has(pane) || w.wakeOps.has(pane)) throw new AfError("busy", "this agent is being stopped or started", 409);
   const machine = splitId(pane).machine;
   const op = (async () => {
     const r = w.route(pane);
