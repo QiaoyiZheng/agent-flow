@@ -2,6 +2,7 @@
 // idle a long time are stopped by the server (sleep.ts); their panes stay as they were, and a message starts them
 // again. Here the user sees which ones, changes the limits, and stops or starts one by hand.
 
+import { AGENT_KINDS } from "@af/core";
 import { useEffect, useState } from "react";
 import { api, failed, notify, useStore } from "./store";
 import { kindColor } from "./view";
