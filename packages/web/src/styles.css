@@ -1011,3 +1011,7 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
 .archived-task { padding: 6px 16px; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 12px; }
 .archived-chat { flex: 1; min-height: 0; display: flex; background: var(--bg); container-type: inline-size; }
 .archived-chat .chat { flex: 1; }
+
+/* a long conversation: replies far off screen are not laid out or painted until they come near (their size is
+   remembered once seen, so the scroll bar stays steady) */
+.chat > .c-text.md { content-visibility: auto; contain-intrinsic-size: auto 72px; }

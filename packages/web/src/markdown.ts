@@ -129,8 +129,21 @@ marked.use({
   },
 });
 
+/**
+ * Rendered agent output, kept by its text: a message is parsed (markdown, math, code colours) once, not again each
+ * time its view is made (a tab switched to, a pane reopened). Emptied when the code highlighter arrives, since what
+ * was rendered before it has no colours.
+ */
+const rendered = new Map<string, string>();
+onHighlighterReady(() => rendered.clear());
+
 export function renderMarkdown(src: string): string {
-  return marked.parse(src, { async: false }) as string;
+  const hit = rendered.get(src);
+  if (hit !== undefined) return hit;
+  const html = marked.parse(src, { async: false }) as string;
+  if (rendered.size > 3000) for (const k of [...rendered.keys()].slice(0, 1000)) rendered.delete(k);
+  rendered.set(src, html);
+  return html;
 }
 
 // ---------------------------------------------------------------------------------------------
