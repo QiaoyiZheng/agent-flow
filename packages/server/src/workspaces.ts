@@ -6,6 +6,9 @@
 // A viewer pane is an ordinary local Herdr pane that runs `af viewer`; the registry here tells the web UI
 // to draw a rich file/web view for it instead.
 
+import { rememberLastAgent, rememberTranscript, rememberAgent, checkRestored, overlayAsleep, adoptAsleep, forgetAsleep, alive, gone, endProcess, replaceAgent, putToSleep, wake, resumeExited, awaitAgentReady } from "./agent-lifecycle.ts";
+import { send, steer, tagQueued, unqueue, drainQueues } from "./message-queue.ts";
+import { show, showRemote, remoteViewer } from "./viewer-panes.ts";
 import type { TerminalSink, TerminalStream } from "./herdr.ts";
 import { adapterFor, adapterOf } from "./agents-kit/index.ts";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -100,12 +103,12 @@ export interface LastAgent {
   at: string;
 }
 
-const sameDir = (a: string, b: string) => {
+export const sameDir = (a: string, b: string) => {
   const t = (x: string) => x.replace(/\/+$/, "").replace(/^\/private\//, "/");
   return t(a) === t(b) || t(a).startsWith(`${t(b)}/`) || t(b).startsWith(`${t(a)}/`);
 };
 
-const isUrl = (s: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(s);
+export const isUrl = (s: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(s);
 
 /**
  * A workspace's status from its agents, most urgent first: asking (a question on screen, also one Herdr misses) >
@@ -123,7 +126,7 @@ const STATUS_RANK = ["blocked", "working", "background", "done", "idle", "unknow
  * after next tool call" and sends it there. Others hold typed text until their turn ends (claude, gemini), so a
  * message sent to them while working waits in agent-flow's queue.
  */
-const JOINS_TURN: Record<string, true> = { codex: true };
+export const JOINS_TURN: Record<string, true> = { codex: true };
 export function workspaceStatus(panes: HPane[], herdrStatus: string) {
   const statuses = panes.filter((p) => p.agent).map((p) => (p.asking ? "blocked" : effectiveStatus(p.agentStatus, p.background ?? 0) === "background" ? "working" : p.agentStatus));
   if (!statuses.length) return herdrStatus;
@@ -145,21 +148,21 @@ export class Workspaces {
   private savedStatus: Record<string, Record<string, { status: string; at?: string }>> = {};
   private statusSave?: ReturnType<typeof setTimeout>;
   /** When a queued message was last delivered to a pane (the next waits until the agent has taken it up). */
-  private queueSentAt = new Map<string, number>();
-  private draining = new Set<string>();
+  queueSentAt = new Map<string, number>();
+  draining = new Set<string>();
   /** When agent-flow last typed a prompt into each pane. Herdr takes a few seconds to see the agent start. */
-  private promptedAt = new Map<string, number>();
+  promptedAt = new Map<string, number>();
   /** When the user last pressed a key in each pane's web terminal. */
   private typedAt = new Map<string, number>();
   /** Panes agent-flow types nothing into for now (its agent is being replaced: handoff.ts). */
-  private held = new Set<string>();
+  held = new Set<string>();
   /** Sessions by pane: given at launch (claude --session-id) or reported by claude's SessionStart hook. */
   sessions: Record<string, { id: string; path?: string; agent?: AgentKind }> = {};
   /**
    * Agents stopped for being idle (sleep.ts), by pane: their pane stays and shows them as they were; a prompt starts
    * them again on their conversation (wake). Saved across restarts.
    */
-  private asleep: Record<string, SleepRecord & { stopping?: boolean }> = {};
+  asleep: Record<string, SleepRecord & { stopping?: boolean }> = {};
   private asleepFile: string;
   /**
    * How to start each running agent again, kept up to date (sleep.ts remembers them), with the pane's shell then.
@@ -167,20 +170,20 @@ export class Workspaces {
    * no agents: a pane whose shell is new and whose agent is gone becomes a stopped agent (asleep), so its page stays
    * and a message resumes it. The same shell with no agent: the user exited it; forgotten. Saved across restarts.
    */
-  private known: Record<string, KnownAgent> = {};
+  known: Record<string, KnownAgent> = {};
   private knownFile: string;
   /**
    * The agent that last ran in a pane and the conversation it had: after its process exits (Herdr then reports no
    * agent there, and a terminal that drew in the alternate screen is empty), the chat view still shows that
    * conversation. Forgotten when another agent starts in the pane, or the pane is gone. Saved across restarts.
    */
-  private last: Record<string, LastAgent> = {};
-  private lastFile: string;
-  private restoreChecked = new Map<string, number>();
-  private restoring = false;
-  private sleepOps = new Map<string, Promise<void>>();
-  private wakeOps = new Map<string, Promise<void>>();
-  private machines = new Map<string, Machine>();
+  last: Record<string, LastAgent> = {};
+  lastFile: string;
+  restoreChecked = new Map<string, number>();
+  restoring = false;
+  sleepOps = new Map<string, Promise<void>>();
+  wakeOps = new Map<string, Promise<void>>();
+  machines = new Map<string, Machine>();
   private listeners = new Set<() => void>();
   private refreshing?: Promise<void>;
   /** A refresh asked for while one is running: it starts after it (callers get a pass that saw their change). */
@@ -193,7 +196,7 @@ export class Workspaces {
   private debounce?: ReturnType<typeof setTimeout>;
   private lastJson = "";
   private viewsFile: string;
-  private now: () => string;
+  now: () => string;
   /** Herdr profile ids of machines the user connected: reconnected on every start until they disconnect. */
   private autoconnect = new Set<string>();
   private autoFile: string;
@@ -205,7 +208,7 @@ export class Workspaces {
   private identityFile: string;
   private remapListeners = new Set<(from: string, to: string) => void>();
 
-  constructor(private opts: WorkspacesOptions) {
+  constructor(readonly opts: WorkspacesOptions) {
     this.viewsFile = join(opts.home, "views.json");
     this.statusFile = join(opts.home, "status.json");
     try {
@@ -269,7 +272,7 @@ export class Workspaces {
   }
 
   /** The connection a machine's ids go through: its own, or (while that is down) another route to its Herdr. */
-  private io(m: Machine): { backend?: TerminalBackend; remote?: RemoteLike; via?: Machine } {
+  io(m: Machine): { backend?: TerminalBackend; remote?: RemoteLike; via?: Machine } {
     if (m.backend || m.meta.local) return { backend: m.backend, remote: m.remote };
     for (const a of this.aliasesOf(m.meta.id)) if (a.backend) return { backend: a.backend, remote: a.remote, via: a };
     return { backend: m.backend, remote: m.remote };
@@ -898,7 +901,7 @@ export class Workspaces {
     return { m, backend: io.backend, remote: io.remote, raw, local: m.meta.local, prefix: p };
   }
 
-  private pane(id: string) {
+  pane(id: string) {
     const c = this.canonId(id); // an id on another route to its machine's Herdr: the same pane
     const p = this.model.panes.find((x) => x.id === c);
     if (!p) throw new AfError("unknown_pane", `no Herdr pane ${id}. Run af ls to see panes.`, 404);
@@ -909,7 +912,7 @@ export class Workspaces {
    * Something changed on `machine` (a pane split, a file shown): refresh that machine now, not the others — a remote
    * machine that does not answer holds its refresh for 10 s, and the caller is about to use the new pane.
    */
-  private async changed(machine = "local") {
+  async changed(machine = "local") {
     const m = this.machines.get(this.primaryOf(machine)) ?? this.machines.get("local");
     if (!m) return;
     m.lastPoll = 0;
@@ -1126,7 +1129,7 @@ export class Workspaces {
   }
 
   /** Working, asking, or just given a prompt that Herdr has not seen it start on yet. */
-  private busy(p: HPane) {
+  busy(p: HPane) {
     if (p.agentStatus === "working" || p.agentStatus === "blocked") return true;
     const at = this.promptedAt.get(p.id);
     return !!at && Date.now() - at < 15_000 && !(p.statusAt && Date.parse(p.statusAt) >= at);
@@ -1137,81 +1140,20 @@ export class Workspaces {
   // ends (codex takes it into the turn itself: see JOINS_TURN). Steering sends it at once: each agent takes text
   // typed during a turn into that turn (claude and omp after the current tool call, codex right away).
 
-  /** Send now if the agent is free, else queue it for the end of its turn (or steer: send now regardless). */
   async send(pane: string, body: string, files: string[], mode: "auto" | "queue" | "steer" = "auto") {
-    const p = this.pane(pane);
-    const text = composePrompt(body, files);
-    if (!text) throw new AfError("empty", "nothing to send");
-    // an agent that exited (its process is gone, a shell is what is left): a message starts it again, on the
-    // conversation it had, and goes out when it is up (as a sleeping agent does)
-    if (!p.agent && !this.asleep[pane]) {
-      if (!this.last[pane]) throw new AfError("no_agent", `pane ${pane} has no agent to prompt`);
-      const item: QueuedMessage = { id: Math.random().toString(36).slice(2, 10), body: body.trim(), files, at: this.now() };
-      (this.queue[pane] ??= []).push(item);
-      this.saveQueue();
-      void this.resumeExited(pane).catch((e) => this.opts.notify?.("error", `resume:${pane}`, `could not start ${this.last[pane]?.agent ?? "the agent"} in ${pane} again`, (e as Error).message));
-      return { queued: item, waking: true };
-    }
-    if (!p.agent) throw new AfError("no_agent", `pane ${pane} has no agent to prompt`);
-    const waiting = this.queue[pane]?.length ?? 0;
-    const busy = this.busy(p) || waiting > 0;
-    if (mode === "steer" && this.busy(p)) return { sent: text, ...(await this.steerNow(pane, text)) };
-    // codex takes text typed during its turn into that turn (it submits at the next tool call): type it in now,
-    // which is what the user gets typing in codex itself. Behind queued messages it keeps its place in line.
-    if (mode === "auto" && busy && waiting === 0 && JOINS_TURN[p.agent]) {
-      const typed = await this.prompt(pane, text, true).then(
-        () => true,
-        (e) => {
-          // a question or notice on screen takes the text as an answer: it waits for the end of the turn instead
-          if (e instanceof AfError && e.code === "agent_asking") return false;
-          throw e;
-        },
-      );
-      if (typed) return { sent: text };
-    }
-    // stopped for being idle: it waits in the queue while the agent starts again (that takes seconds), then goes out
-    if (mode === "queue" || (mode === "auto" && busy) || p.asleep) {
-      const item: QueuedMessage = { id: Math.random().toString(36).slice(2, 10), body: body.trim(), files, at: this.now() };
-      (this.queue[pane] ??= []).push(item);
-      this.saveQueue();
-      if (p.asleep) void this.drainQueues();
-      return { queued: item, ...(p.asleep ? { waking: true } : {}) };
-    }
-    await this.prompt(pane, text, true);
-    return { sent: text };
+    return send(this, pane, body, files, mode);
   }
 
-  /** Send a queued message now, into the agent's current turn. */
   async steer(pane: string, id: string) {
-    const list = this.queue[pane] ?? [];
-    const i = list.findIndex((x) => x.id === id);
-    if (i < 0) throw new AfError("not_queued", "that message is not in the queue any more", 404);
-    const item = list[i]!;
-    const text = composePrompt(item.body, item.files);
-    const p = this.pane(pane);
-    // throws (and keeps it queued) if the agent is asking something
-    const r = this.busy(p) ? await this.steerNow(pane, text) : (await this.prompt(pane, text, true), { sentNow: true });
-    list.splice(i, 1);
-    this.saveQueue();
-    return { sent: text, ...r };
+    return steer(this, pane, id);
   }
 
-  /** Mark a queued message as sent on a channel between two agents (channels.ts). */
   tagQueued(pane: string, id: string, tag: { channel: string; from: string }) {
-    const q = (this.queue[this.canonId(pane)] ?? []).find((x) => x.id === id);
-    if (!q) return;
-    Object.assign(q, tag);
-    this.saveQueue();
+    return tagQueued(this, pane, id, tag);
   }
 
-  /** Take a message out of the queue (to delete it, or to edit it in the composer). */
   unqueue(pane: string, id: string) {
-    const list = this.queue[pane] ?? [];
-    const i = list.findIndex((x) => x.id === id);
-    if (i < 0) throw new AfError("not_queued", "that message is not in the queue any more", 404);
-    const [item] = list.splice(i, 1);
-    this.saveQueue();
-    return item!;
+    return unqueue(this, pane, id);
   }
 
   private saveStatus(machine: string, since: Map<string, { status: string; at?: string }>) {
@@ -1224,45 +1166,14 @@ export class Workspaces {
     }, 1000);
   }
 
-  private saveQueue() {
+  saveQueue() {
     for (const k of Object.keys(this.queue)) if (!this.queue[k]!.length) delete this.queue[k];
     writeFileSync(this.queueFile, JSON.stringify(this.queue, null, 2));
     this.publish(true);
   }
 
-  /** Deliver the next queued message to each agent that has finished its turn. */
-  private async drainQueues() {
-    for (const [pane, list] of Object.entries(this.queue)) {
-      if (!list.length || this.draining.has(pane)) continue;
-      const p = this.model.panes.find((x) => x.id === pane);
-      if (!p) {
-        // the pane is gone (not just out of sight on a disconnected machine): its queue has no one to go to
-        const m = this.machines.get(this.primaryOf(splitId(pane).machine));
-        if (m && this.io(m).backend && m.lastPoll > 0 && m.failedPolls === 0) {
-          delete this.queue[pane];
-          this.saveQueue();
-        }
-        continue;
-      }
-      if (!p.agent || this.busy(p) || this.held.has(pane)) continue;
-      // after a delivery (or a failed try), wait until the agent has taken it up (its status changed since), or 30 s
-      const last = Math.max(this.queueSentAt.get(pane) ?? 0, this.promptedAt.get(pane) ?? 0);
-      if (last && Date.now() - last < 30_000 && !(p.statusAt && Date.parse(p.statusAt) >= last && p.agentStatus !== "unknown")) continue;
-      this.draining.add(pane);
-      try {
-        const item = list[0]!;
-        await this.prompt(pane, composePrompt(item.body, item.files));
-        this.queueSentAt.set(pane, Date.now());
-        if (this.queue[pane]?.[0]?.id === item.id) this.queue[pane]!.shift();
-        this.saveQueue();
-      } catch (e) {
-        // asking something, or unreachable: try again later (the user typing to it: as soon as they stop)
-        if ((e as AfError).code !== "user_typing") this.queueSentAt.set(pane, Date.now());
-        if (!["agent_asking", "user_typing", "held"].includes((e as AfError).code)) this.opts.notify?.("warn", `queue:${pane}`, `A queued message for ${pane} could not be sent yet`, (e as Error).message);
-      } finally {
-        this.draining.delete(pane);
-      }
-    }
+  async drainQueues() {
+    return drainQueues(this);
   }
 
   /** Clear what is typed in the agent's own input box (its clear keys, only when there is text: see controls.ts). */
@@ -1454,45 +1365,19 @@ export class Workspaces {
     return this.last[this.canonId(pane)];
   }
 
-  /** Remember the agent in a pane and its conversation, so the chat view still shows it after the agent exits. */
   rememberLastAgent(pane: string, agent: string, path?: string, how: { name?: string; args?: string[]; cwd?: string; sessionId?: string } = {}) {
-    const id = this.canonId(pane);
-    const was = this.last[id];
-    const previous = was?.agent === agent ? was : undefined;
-    const next: LastAgent = {
-      agent, path: path ?? previous?.path,
-      sessionId: how.sessionId ?? (path && path !== previous?.path ? undefined : previous?.sessionId),
-      name: how.name ?? previous?.name, args: how.args ?? previous?.args, cwd: how.cwd ?? previous?.cwd,
-      exit: previous?.exit, at: previous?.at ?? this.now(),
-    };
-    if (JSON.stringify(was) === JSON.stringify(next)) return;
-    this.last[id] = next;
-    writeFileSync(this.lastFile, JSON.stringify(this.last, null, 2));
+    return rememberLastAgent(this, pane, agent, path, how);
   }
 
   rememberTranscript(pane: HPane, source: ChatSource, sessionId?: string, args?: string[]) {
-    const current = this.model.panes.find((item) => item.id === pane.id);
-    if (!current || current.agent !== pane.agent || current.title !== pane.title || current.session?.value !== pane.session?.value) return false;
-    this.rememberLastAgent(pane.id, source.agent, source.path, { name: pane.agentName, cwd: pane.cwd, sessionId, args });
-    return true;
+    return rememberTranscript(this, pane, source, sessionId, args);
   }
 
-  /** Remember how to start the agent in rec.pane again (sleep.ts calls it while the agent runs). */
   rememberAgent(rec: KnownAgent) {
-    if (this.asleep[rec.pane]) return;
-    this.rememberLastAgent(rec.pane, rec.agent, rec.session?.path ?? rec.source?.path, { name: rec.name, args: rec.args, cwd: rec.cwd, sessionId: rec.session?.id });
-    const { source: _s, ...cmp } = rec;
-    const was = this.known[rec.pane];
-    if (was) {
-      const { source: _w, at: _a, ...old } = was;
-      const { at: _b, ...now } = cmp;
-      if (JSON.stringify(old) === JSON.stringify(now) && Date.now() - Date.parse(was.at) < 30 * 60_000) return;
-    }
-    this.known[rec.pane] = rec;
-    this.saveKnown();
+    return rememberAgent(this, rec);
   }
 
-  private saveKnown() {
+  saveKnown() {
     writeFileSync(this.knownFile, JSON.stringify(this.known, null, 2));
   }
 
@@ -1501,110 +1386,24 @@ export class Workspaces {
     return r.backend.shellPid(r.raw);
   }
 
-  /**
-   * Panes with a remembered agent that is not running there now: a new shell (Herdr restarted and made the pane
-   * again) → the agent is shown stopped and resumes on a message; the same shell → it was exited, forgotten. Each
-   * pane is looked at once a minute at most; a gone pane is forgotten.
-   */
-  private checkRestored(machine: string, panes: HPane[], p: (id: string) => string) {
-    const here = Object.keys(this.known).filter((id) => splitId(id).machine === machine);
-    if (!here.length || this.restoring) return;
-    const live = new Map(panes.map((x) => [p(x.id), x]));
-    let dropped = false;
-    const todo: HPane[] = [];
-    for (const id of here) {
-      const x = live.get(id);
-      if (!x) {
-        delete this.known[id];
-        dropped = true;
-      } else if (!x.agent && !this.asleep[id] && !this.wakeOps.has(id) && Date.now() - (this.restoreChecked.get(id) ?? 0) > 60_000) todo.push(x);
-    }
-    if (dropped) this.saveKnown();
-    if (!todo.length) return;
-    this.restoring = true;
-    void (async () => {
-      let changed = false;
-      try {
-        for (const x of todo) {
-          const id = p(x.id);
-          const rec = this.known[id];
-          if (!rec) continue;
-          this.restoreChecked.set(id, Date.now());
-          const shell = await this.shellPid(id).catch(() => undefined);
-          if (shell === undefined) continue; // not known now: looked at again later
-          delete this.known[id];
-          changed = true;
-          if (shell === rec.shellPid || !sameDir(x.cwd, rec.paneCwd)) continue; // exited by hand, or another pane now
-          const { shellPid: _s, agentPid: _a, paneCwd: _c, at: _t, ...sleep } = rec;
-          const busy = sleep.status === "working" || sleep.status === "blocked" || sleep.status === "background";
-          this.asleep[id] = { ...sleep, status: busy ? "idle" : sleep.status, since: new Date().toISOString(), reason: busy ? "Herdr restarted during its turn" : "Herdr restarted" };
-        }
-      } finally {
-        this.restoring = false;
-        if (changed) {
-          this.saveKnown();
-          this.saveAsleep();
-          this.changed(machine);
-          void this.refresh();
-        }
-      }
-    })();
+  checkRestored(machine: string, panes: HPane[], p: (id: string) => string) {
+    return checkRestored(this, machine, panes, p);
   }
 
-  private saveAsleep() {
+  saveAsleep() {
     writeFileSync(this.asleepFile, JSON.stringify(this.asleep, null, 2));
   }
 
-  /**
-   * A stopped agent's pane shows it as it was: the same agent, name and status (so teams, Needs you and the chat
-   * view see no change), and `asleep`. Forgotten when its pane is gone or another agent runs in it.
-   */
-  private overlayAsleep(machine: string, panes: HPane[], p: (id: string) => string): HPane[] {
-    const here = Object.values(this.asleep).filter((r) => splitId(r.pane).machine === machine);
-    if (!here.length) return panes;
-    let dropped = false;
-    const out = panes.map((x) => {
-      const rec = this.asleep[p(x.id)];
-      if (!rec) return x;
-      // an agent runs there again: started by hand (or by wake). Herdr goes on reporting the agent for a few seconds
-      // after it exits, so the same one right after the stop is that, not a new start.
-      const lag = x.agent === rec.agent && Date.now() - Date.parse(rec.since) < 30_000;
-      if (x.agent && !rec.stopping && !lag) {
-        if (this.wakeOps.has(rec.pane)) return x; // being started again
-        delete this.asleep[rec.pane];
-        dropped = true;
-        return x;
-      }
-      return { ...x, agent: rec.agent, agentName: rec.name ?? x.agentName, agentStatus: rec.status, cwd: rec.cwd, session: rec.herdrSession ?? x.session, asleep: rec.since };
-    });
-    for (const r of here)
-      if (!panes.some((x) => p(x.id) === r.pane)) {
-        delete this.asleep[r.pane];
-        dropped = true;
-      }
-    if (dropped) this.saveAsleep();
-    return out;
+  overlayAsleep(machine: string, panes: HPane[], p: (id: string) => string): HPane[] {
+    return overlayAsleep(this, machine, panes, p);
   }
 
-  /**
-   * A fresh pane takes over a stopped agent (an archived agent restored, archive.ts): shown as that agent, asleep,
-   * and started on its conversation by wake() or by the first message to it.
-   */
   async adoptAsleep(rec: SleepRecord) {
-    // a pane made a moment ago (by a team, straight in its backend) is not in the model yet
-    if (!this.model.panes.some((p) => p.id === rec.pane)) await this.changed(splitId(rec.pane).machine);
-    this.pane(rec.pane);
-    this.asleep[rec.pane] = { ...rec };
-    this.saveAsleep();
-    await this.changed(splitId(rec.pane).machine);
+    return adoptAsleep(this, rec);
   }
 
-  private async forgetAsleep(pane: string) {
-    if (!this.asleep[pane]) return;
-    delete this.asleep[pane];
-    this.saveAsleep();
-    this.changed(splitId(pane).machine);
-    await this.refresh();
+  async forgetAsleep(pane: string) {
+    return forgetAsleep(this, pane);
   }
 
   /** Run a shell command on a machine (this Mac, or a connected remote one): its output. */
@@ -1620,192 +1419,36 @@ export class Workspaces {
     return (await remote.exec(cmd)).out.toString();
   }
 
-  private async alive(machine: string, pid: number) {
-    if (machine === "local") {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (e) {
-        return (e as NodeJS.ErrnoException).code === "EPERM";
-      }
-    }
-    return (await this.machineExec(machine, `kill -0 ${pid} 2>/dev/null && echo alive`).catch(() => "alive")).includes("alive");
+  async alive(machine: string, pid: number) {
+    return alive(this, machine, pid);
   }
 
-  private async gone(machine: string, pid: number, ms: number) {
-    for (const end = Date.now() + ms; Date.now() < end; ) {
-      if (!(await this.alive(machine, pid))) return true;
-      await Bun.sleep(200);
-    }
-    return !(await this.alive(machine, pid));
+  async gone(machine: string, pid: number, ms: number) {
+    return gone(this, machine, pid, ms);
   }
 
-  /**
-   * Stop the agent (process `pid`) in rec.pane and remember how to start it again: Ctrl+C (twice, while it is still
-   * there: claude and gemini quit on the second, codex on one or two), then SIGTERM. Never Ctrl+D, which codex and
-   * omp quit on: when the agent has quit already, a key goes to the pane's shell, and Ctrl+D ends the shell, which
-   * closes the pane (seen live with two codex panes). Ctrl+C there does nothing. The pane shows the agent as before
-   * from the start, so nothing sees it exit.
-   */
-  /** End the agent's process: Ctrl+C (twice: claude asks for a second one), then TERM. Only Ctrl+C: a Ctrl+D that
-   * reached the shell after the agent quit would end the shell and close the pane. */
-  private async endProcess(pane: string, pid: number, agent: string) {
-    const machine = splitId(pane).machine;
-    const r = this.route(pane);
-    for (let i = 0; i < 2; i++) {
-      if (!(await this.alive(machine, pid))) break;
-      await r.backend.sendKeys(r.raw, ["ctrl+c"]);
-      if (await this.gone(machine, pid, i === 0 ? 500 : 4000)) break;
-    }
-    if (!(await this.gone(machine, pid, 200))) {
-      await this.machineExec(machine, `kill -TERM ${pid}`).catch(() => {});
-      if (!(await this.gone(machine, pid, 5000))) throw new AfError("stop_failed", `${agent} did not exit`);
-    }
+  async endProcess(pane: string, pid: number, agent: string) {
+    return endProcess(this, pane, pid, agent);
   }
 
-  /**
-   * Replace the agent in `pane` (its process `pid`) with a new conversation of the same agent, started in the same
-   * shell: `bin args` in `cwd` (handoff.ts). Waits until its input box is up (or it asks something).
-   */
   async replaceAgent(pane: string, pid: number, start: { agent: string; bin: string; args: string[]; cwd: string; session?: string }) {
-    if (this.sleepOps.has(pane) || this.wakeOps.has(pane) || this.asleep[pane]) throw new AfError("busy", "this agent is being stopped or started", 409);
-    const r = this.route(pane);
-    await this.endProcess(pane, pid, start.agent);
-    if (start.session) this.rememberSession(pane, start.session);
-    await r.backend.runInPane(r.raw, `cd ${sq(start.cwd)} && ${[start.bin, ...start.args].map(sq).join(" ")}`);
-    await Bun.sleep(1500);
-    for (const end = Date.now() + 90_000; Date.now() < end; await Bun.sleep(300)) {
-      const screen = await r.backend.readScreen(r.raw, true).catch(() => "");
-      if (inputText(start.agent, screen) !== undefined || parseMenu(screen, start.agent) || screenOverlay(screen, start.agent)?.hint) break;
-    }
-    this.changed(r.m.meta.id);
-    await this.refresh();
+    return replaceAgent(this, pane, pid, start);
   }
 
   async putToSleep(rec: SleepRecord, pid: number) {
-    const pane = rec.pane;
-    if (this.sleepOps.has(pane) || this.wakeOps.has(pane)) throw new AfError("busy", "this agent is being stopped or started", 409);
-    const machine = splitId(pane).machine;
-    const op = (async () => {
-      const r = this.route(pane);
-      this.asleep[pane] = { ...rec, stopping: true };
-      this.saveAsleep();
-      try {
-        await this.endProcess(pane, pid, rec.agent);
-      } catch (e) {
-        delete this.asleep[pane];
-        this.saveAsleep();
-        throw e;
-      }
-      delete this.asleep[pane]!.stopping;
-      this.saveAsleep();
-      this.changed(machine);
-    })();
-    this.sleepOps.set(pane, op);
-    try {
-      await op;
-    } finally {
-      this.sleepOps.delete(pane);
-    }
-    await this.refresh();
+    return putToSleep(this, rec, pid);
   }
 
-  /**
-   * Start a stopped agent again on its conversation, in its pane, with the flags it had; waits until its input box
-   * is up (or it asks something, like a folder-trust question: the user answers that). False if it was not stopped.
-   */
   async wake(pane: string): Promise<boolean> {
-    await this.sleepOps.get(pane)?.catch(() => {});
-    const rec = this.asleep[pane];
-    // not stopped by agent-flow but exited by hand: its pane is a shell, its conversation is remembered
-    if (!rec) return this.resumeExited(pane);
-    let op = this.wakeOps.get(pane);
-    if (!op) {
-      op = (async () => {
-        const r = this.route(pane);
-        let args = resumeArgs(rec.agent, rec.args, rec.session);
-        if (!args) throw new AfError("cannot_resume", `cannot tell how to resume ${rec.agent}`);
-        // files it was started with that are gone now (after a reboot: what was under /tmp) are left out; on an SSH
-        // machine, looked for there
-        const named = dropMissingFiles(rec.agent, args, () => false).dropped;
-        let there = new Set<string>();
-        if (!r.local && named.length) {
-          const out = await this.machineExec(r.m.meta.id, named.map((f) => `[ -e ${sq(f)} ] && printf '%s\\n' ${sq(f)}`).join("; ") + "; true").catch(() => undefined);
-          there = out === undefined ? new Set(named) : new Set(out.split("\n").filter(Boolean));
-        }
-        const d = dropMissingFiles(rec.agent, args, r.local ? existsSync : (f) => there.has(f));
-        args = d.args;
-        if (d.dropped.length) this.opts.notify?.("warn", `wake:${pane}`, `${rec.agent} in ${pane} resumed without ${d.dropped.join(", ")} (gone)`);
-        if (rec.name) {
-          // a named agent (a team member) comes back under its name, as Herdr started it
-          let res = await r.backend.startAgent(rec.name, rec.agent as AgentKind, r.raw, args);
-          for (let i = 0; i < 12 && !res.ok && /busy/.test(res.code); i++) {
-            await Bun.sleep(500);
-            res = await r.backend.startAgent(rec.name, rec.agent as AgentKind, r.raw, args);
-          }
-          if (!res.ok && res.code !== "agent_not_ready") throw new AfError("resume_failed", `${rec.agent} did not start again (${res.code}: ${res.message})`);
-        } else {
-          await r.backend.runInPane(r.raw, `cd ${sq(rec.cwd)} && ${[rec.bin, ...args].map(sq).join(" ")}`);
-          await this.awaitAgentReady(pane, rec.agent);
-        }
-        delete this.asleep[pane];
-        this.saveAsleep();
-        this.changed(r.m.meta.id);
-      })().finally(() => this.wakeOps.delete(pane));
-      this.wakeOps.set(pane, op);
-    }
-    await op;
-    await this.refresh();
-    return true;
+    return wake(this, pane);
   }
 
-  /**
-   * Start an agent that exited again in its pane, on the conversation it had (a message to it does this): codex
-   * resumes its thread, or starts fresh when that is gone. False if the pane has a live agent, or nothing about it
-   * was remembered while it ran.
-   */
-  private async resumeExited(pane: string): Promise<boolean> {
-    const id = this.canonId(pane);
-    const rec = this.last[id];
-    const p = this.model.panes.find((x) => x.id === id);
-    if (!rec || p?.agent) return false;
-    let op = this.wakeOps.get(pane);
-    if (!op) {
-      op = (async () => {
-        const r = this.route(pane);
-        const kind = AGENT_KINDS.find((k) => k === rec.agent);
-        const session = sessionOf(rec.agent, rec.path && kind ? { agent: kind, path: rec.path, how: "session" } : undefined, undefined);
-        // on its conversation; a fresh one when that is not on disk any more (keptOptions: its flags without resume)
-        const args = resumeArgs(rec.agent, rec.args ?? [], { ...session, id: rec.sessionId ?? session?.id }) ?? keptOptions(rec.agent, rec.args ?? []);
-        if (rec.name) {
-          // a named agent (a team member) comes back under its name, as Herdr started it
-          let res = await r.backend.startAgent(rec.name, rec.agent as AgentKind, r.raw, args);
-          for (let i = 0; i < 12 && !res.ok && /busy/.test(res.code); i++) {
-            await Bun.sleep(500);
-            res = await r.backend.startAgent(rec.name, rec.agent as AgentKind, r.raw, args);
-          }
-          if (!res.ok && res.code !== "agent_not_ready") throw new AfError("resume_failed", `${rec.agent} did not start again (${res.code}: ${res.message})`);
-        } else {
-          await r.backend.runInPane(r.raw, `cd ${sq(rec.cwd ?? p?.cwd ?? "~")} && ${[adapterOf(rec.agent)?.bin ?? rec.agent, ...args].map(sq).join(" ")}`);
-          await this.awaitAgentReady(pane, rec.agent);
-        }
-        this.changed(r.m.meta.id);
-      })().finally(() => this.wakeOps.delete(pane));
-      this.wakeOps.set(pane, op);
-    }
-    await op;
-    await this.refresh();
-    return true;
+  async resumeExited(pane: string): Promise<boolean> {
+    return resumeExited(this, pane);
   }
 
-  /** Wait until the agent's input box is drawn again (or it asks something, like a folder-trust question). */
-  private async awaitAgentReady(pane: string, agent: string) {
-    const r = this.route(pane);
-    await Bun.sleep(1500);
-    for (const end = Date.now() + 90_000; Date.now() < end; await Bun.sleep(300)) {
-      const screen = await r.backend.readScreen(r.raw, true).catch(() => "");
-      if (inputText(agent, screen) !== undefined || parseMenu(screen, agent) || screenOverlay(screen, agent)?.hint) return;
-    }
+  async awaitAgentReady(pane: string, agent: string) {
+    return awaitAgentReady(this, pane, agent);
   }
 
   processes(pane: string) {
@@ -1825,74 +1468,17 @@ export class Workspaces {
     return m ? this.io(m).remote : undefined;
   }
 
-  /** Show a file, directory, or URL: in an existing viewer pane, in a new split, or in a new tab, on the pane's machine. */
   async show(req: ShowRequest, by: string): Promise<ViewRec> {
-    // the target's machine: the pane it opens in, next to, or the workspace's (a remote agent's file shows in a pane
-    // on that machine: the web UI reads it over SSH, and the pane's plain view in the Herdr TUI reads it there)
-    const refs = [req.in, req.of ?? req.pane, req.tabIn].filter((x): x is string => !!x);
-    const machine = req.machine ?? (refs[0] ? splitId(refs[0]).machine : "local");
-    for (const ref of refs)
-      if (splitId(ref).machine !== machine) throw new AfError("other_machine", `${ref} is not on ${machine}: a file shows in a pane on its own machine`);
-    if (machine !== "local") return this.showRemote(req, machine, by);
-    const target = req.target;
-    if (!isUrl(target) && !existsSync(target)) throw new AfError("not_found", `${target} does not exist`);
-    if (req.in) {
-      this.pane(req.in);
-      if (!this.views[req.in]) throw new AfError("not_a_viewer", `pane ${req.in} is not a viewer pane; use --split to open a new one next to it`);
-      return this.register(req.in, target, by);
-    }
-    const cwd = isUrl(target) ? undefined : statSync(target).isDirectory() ? target : dirname(target);
-    let paneId: string;
-    if (req.tabIn) paneId = (await this.newTab(req.tabIn, cwd)).paneId;
-    else {
-      const base = req.of ?? req.pane;
-      if (!base) throw new AfError("no_pane", "say where to show it: --in <viewer pane>, --of <pane> (split it), or --tab <workspace>");
-      paneId = (await this.split(base, req.split ?? "right", { cwd })).paneId;
-    }
-    const rec = this.register(paneId, target, by);
-    await this.opts.backend.runInPane(paneId, "exec af viewer");
-    await this.opts.backend.renamePane(paneId, `≡ ${isUrl(target) ? target.replace(/^https?:\/\//, "").slice(0, 40) : basename(target)}`);
-    await this.changed();
-    return rec;
+    return show(this, req, by);
   }
 
-  /** A file or folder on a remote machine, in a viewer pane there (see show). */
-  private async showRemote(req: ShowRequest, machine: string, by: string): Promise<ViewRec> {
-    const fs = this.remoteFiles(machine);
-    // a web page: shown by the web UI; the pane there only says so
-    const st = isUrl(req.target) ? { path: req.target, dir: false } : await remoteStat(fs.exec, req.target, fs.home);
-    if (req.in) {
-      this.pane(req.in);
-      if (!this.views[req.in]) throw new AfError("not_a_viewer", `pane ${req.in} is not a viewer pane; use --split to open a new one next to it`);
-      return this.register(req.in, st.path, by, machine);
-    }
-    const cwd = isUrl(st.path) ? undefined : st.dir ? st.path : dirname(st.path);
-    let paneId: string;
-    if (req.tabIn) paneId = (await this.newTab(req.tabIn, cwd)).paneId;
-    else {
-      const base = req.of ?? req.pane;
-      if (!base) throw new AfError("no_pane", "say where to show it: in a viewer pane, next to a pane, or in a new tab");
-      paneId = (await this.split(base, req.split ?? "right", { cwd })).paneId;
-    }
-    const rec = this.register(paneId, st.path, by, machine);
-    const r = this.route(paneId);
-    // its plain view for the Herdr TUI, drawn there (bash; without it the pane stays a shell)
-    await this.remoteViewer(machine).catch(() => {});
-    await r.backend.runInPane(r.raw, `command -v bash >/dev/null 2>&1 && AF_SOCK="$HOME/.agent-flow/af.sock" exec bash "$HOME/.agent-flow/bin/af-viewer" ${sq(st.path)}`);
-    await r.backend.renamePane(r.raw, `≡ ${isUrl(st.path) ? st.path.replace(/^https?:\/\//, "").slice(0, 40) : basename(st.path)}`).catch(() => {});
-    await this.changed(machine);
-    return rec;
+  async showRemote(req: ShowRequest, machine: string, by: string): Promise<ViewRec> {
+    return showRemote(this, req, machine, by);
   }
 
-  private viewerOn = new Set<string>();
-  /** The viewer script (packages/cli/src/viewer.sh) at ~/.agent-flow/bin/af-viewer on a remote machine, once per run. */
-  private async remoteViewer(machine: string) {
-    if (this.viewerOn.has(machine)) return;
-    const fs = this.remoteFiles(machine);
-    const script = readFileSync(join(import.meta.dir, "../../cli/src/viewer.sh"));
-    const r = await fs.exec(`mkdir -p "$HOME/.agent-flow/bin" && cat > "$HOME/.agent-flow/bin/af-viewer" && chmod 755 "$HOME/.agent-flow/bin/af-viewer"`, { stdin: new Uint8Array(script) });
-    if (r.code !== 0) throw new Error(r.err);
-    this.viewerOn.add(machine);
+  viewerOn = new Set<string>();
+  async remoteViewer(machine: string) {
+    return remoteViewer(this, machine);
   }
 
   /** A connected remote machine's files: run a command there, and its home folder. */
