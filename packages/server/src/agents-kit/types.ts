@@ -1,0 +1,84 @@
+// One adapter per agent kind: everything agent-flow knows about a CLI agent (how it is started, resumed, driven by
+// keys, and read off its screen) lives in that agent's file under agents-kit/. The rest of the server asks the
+// registry (agents-kit/index.ts) and has no per-agent branches. A new agent is one new file plus one line in the
+// registry.
+
+import type { AgentKind, ChatSource } from "@af/core";
+
+/** The protocol an agent is started with: a team member (mode 2) or a router. */
+export type Role = "member" | "router";
+
+export interface AgentConfig {
+  /** Extra flags per kind, appended after the injection flags. From ~/.agent-flow/config.json. */
+  args: Partial<Record<AgentKind, string[]>>;
+  /** Settings file with agent-flow's SessionStart hook, passed to claude with --settings. */
+  claudeSettings?: string;
+}
+
+export type ControlAction = "interrupt" | "rewind" | "clear" | "exit";
+export const CONTROL_ACTIONS: readonly ControlAction[] = ["interrupt", "rewind", "clear", "exit"];
+
+/**
+ * What to do for an action: keys to press (with a pause between groups), a command to type, or clear the agent's
+ * own input box: Ctrl+C, but only when the box has text. On an empty box Ctrl+C arms "press again to quit" (claude,
+ * codex), so a later Ctrl+C would quit the agent.
+ */
+export type ControlStep = { keys: string[] } | { text: string } | { wait: number } | { clearBox: true };
+
+/** A conversation: by id (claude, codex, gemini) or by file (omp). */
+export interface SessionRef {
+  id?: string;
+  path?: string;
+}
+
+/** What the terminal backend reports about the agent's session, if anything. */
+export type ReportedSession = { kind: "path" | "id"; value: string } | undefined;
+
+export interface AgentAdapter {
+  kind: AgentKind;
+
+  // ---- starting
+  /** Flags the user gets by default (config.json `args` overrides them). */
+  defaultArgs?: string[];
+  /** A session id to start it with, when the agent takes one (its transcript is then found by it). */
+  newSessionId?(): string;
+  /** Flags for a plain session with no protocol (af task, a split). `extra`: the user's flags for this kind. */
+  plainArgs(extra: string[], config: AgentConfig, session?: string): string[];
+  /**
+   * Flags that start it with a protocol injected. Never the protocol text itself: the command is typed into a
+   * shell, and macOS caps a typed line at 1024 bytes. `profile`: a profile already written where the agent runs.
+   */
+  protocolArgs(role: Role, protocolFile: string, extra: string[], config: AgentConfig, session?: string, profile?: string): string[];
+
+  // ---- resuming
+  /**
+   * Its command-line options: those that take a value (the next argument) or several, those dropped on a resume
+   * (they name another conversation or a one-shot run), and those naming a file that must exist for it to start.
+   */
+  options: { value: string[]; many?: string[]; drop: string[]; files?: string[] };
+  /** The arguments that start it again on a conversation, given the options kept; undefined when it cannot be told. */
+  resumeArgs(kept: string[], session: SessionRef): string[] | undefined;
+  /** The conversation, from its transcript (`fileId`: a uuid in the file's name), what the backend reports, and the file's head. */
+  sessionOf(known: { source?: ChatSource; fileId?: string; reported: ReportedSession; head?: string }): SessionRef | undefined;
+  /** Whether a process (its argv) is this agent itself. */
+  isProcess(argv: string[]): boolean;
+
+  // ---- driving it
+  controls: Record<ControlAction, ControlStep[]>;
+  /** Keys that clear its input box when it has text (default Ctrl+C); perLine: pressed again while text is left. */
+  clearBox?: { keys: string[]; perLine?: boolean };
+  /**
+   * Getting a message into a running turn: after typing it and Enter, wait for `waiting` on screen, then press
+   * `keys` (none: the agent holds it). Absent: Enter alone sends it now.
+   */
+  steerNow?: { waiting: RegExp; keys: string[] };
+  /** What its rewind picker needs from the user next. */
+  rewindHint: string;
+
+  // ---- reading its screen
+  /**
+   * What is typed in its own input box, from its screen's lines with colour codes: "" when empty, undefined when
+   * the box is not on screen (a picker or a dialog is).
+   */
+  inputText(rawLines: string[]): string | undefined;
+}

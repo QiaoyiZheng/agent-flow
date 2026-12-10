@@ -1,33 +1,11 @@
 import { basename } from "node:path";
 import type { ChatSource, HPane } from "@af/core";
-
-/** Options of each agent that take a value (the next argument), or several (the arguments up to the next option). */
-const OPTS: Record<string, { value: string[]; many?: string[]; drop: string[] }> = {
-  claude: {
-    value: ["--settings", "--permission-mode", "--model", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file", "--effort", "--fallback-model", "--agent", "--agents", "--setting-sources", "--output-format", "--input-format", "--name", "-n", "--debug-file", "--max-budget-usd", "--json-schema", "--plugin-dir", "--session-id", "--resume", "-r", "--from-pr"],
-    many: ["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--mcp-config", "--betas", "--tools", "--file"],
-    // a new or another conversation, or a one-shot run
-    drop: ["--session-id", "--resume", "-r", "--continue", "-c", "--fork-session", "--from-pr", "--print", "-p"],
-  },
-  codex: {
-    value: ["-c", "--config", "-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval", "-p", "--profile", "-C", "--cd", "--add-dir", "--enable", "--disable", "--local-provider", "--remote", "--remote-auth-token-env"],
-    many: ["-i", "--image"],
-    drop: ["-i", "--image", "--last", "--all"],
-  },
-  omp: {
-    value: ["--model", "--provider", "--profile", "--session-dir", "--append-system-prompt", "--system-prompt", "--resume", "-r", "--export", "--max-time"],
-    drop: ["--resume", "-r", "--continue", "-c", "--no-session", "--export", "--from-claude", "--from-codex", "--print", "-p"],
-  },
-  gemini: {
-    value: ["-m", "--model", "--approval-mode", "--include-directories", "-e", "--extensions", "--allowed-tools", "--allowed-mcp-server-names", "--output-format", "-i", "--prompt-interactive", "-p", "--prompt", "-r", "--resume", "--session-id", "--session-file"],
-    // -i: the first message (a team's protocol): the conversation has it already
-    drop: ["-i", "--prompt-interactive", "-p", "--prompt", "-r", "--resume", "--session-id", "--session-file", "--list-sessions"],
-  },
-};
+import { type SessionRef, adapterOf } from "./agents-kit/index.ts";
+import { UUID } from "./agents-kit/screen.ts";
 
 /** The options in `args` worth keeping on a resume: no positional arguments (a first message, a subcommand). */
 export function keptOptions(agent: string, args: string[]): string[] {
-  const o = OPTS[agent];
+  const o = adapterOf(agent)?.options;
   if (!o) return [];
   const value = new Set(o.value);
   const many = new Set(o.many ?? []);
@@ -58,15 +36,12 @@ export function agentArgs(agent: string, argv: string[]): string[] {
   return argv.slice(i < 0 ? 1 : i + 1);
 }
 
-/** Options naming a file that must exist for the agent to start (agent-flow's hook settings, a protocol file). */
-const FILE_OPTS: Record<string, string[]> = { claude: ["--settings", "--append-system-prompt-file"], omp: ["--append-system-prompt"] };
-
 /**
  * Leave out options whose file is gone (`exists` says), so the agent still starts: after a reboot, files under /tmp
  * (agent-flow's own when its home is there) are gone. Returns the arguments and the files left out.
  */
 export function dropMissingFiles(agent: string, args: string[], exists: (path: string) => boolean): { args: string[]; dropped: string[] } {
-  const opts = new Set(FILE_OPTS[agent] ?? []);
+  const opts = new Set(adapterOf(agent)?.options.files ?? []);
   const out: string[] = [];
   const dropped: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -91,59 +66,18 @@ export function dropMissingFiles(agent: string, args: string[], exists: (path: s
 }
 
 /** The arguments that start `agent` again on its conversation; undefined when the conversation is not known. */
-export function resumeArgs(agent: string, args: string[], session: { id?: string; path?: string }): string[] | undefined {
-  const keep = keptOptions(agent, args);
-  switch (agent) {
-    case "claude":
-      return session.id ? [...keep, "--resume", session.id] : undefined;
-    case "codex":
-      return session.id ? ["resume", ...keep, session.id] : undefined;
-    case "omp":
-      return session.path ? [...keep, `--resume=${session.path}`] : undefined;
-    case "gemini":
-      return session.id ? [...keep, "--resume", session.id] : undefined;
-  }
-  return undefined;
+export function resumeArgs(agent: string, args: string[], session: SessionRef): string[] | undefined {
+  return adapterOf(agent)?.resumeArgs(keptOptions(agent, args), session);
 }
 
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-
-/** The conversation's id or file, from its transcript and what Herdr reports. gemini's id is in its file's first line. */
-export function sessionOf(agent: string, source: ChatSource | undefined, herdr: HPane["session"], geminiHead?: string): { id?: string; path?: string } | undefined {
+/** The conversation's id or file, from its transcript and what the terminal backend reports (each adapter's sessionOf). */
+export function sessionOf(agent: string, source: ChatSource | undefined, herdr: HPane["session"], head?: string): SessionRef | undefined {
   const fileId = source ? basename(source.path).match(new RegExp(`(${UUID.source})\\.jsonl$`, "i"))?.[1] : undefined;
-  switch (agent) {
-    case "claude":
-      return fileId ? { id: fileId, path: source!.path } : undefined;
-    case "codex": {
-      // the file shown first: codex 0.172 runs all its TUIs' conversations in one background service, and Herdr's
-      // hook reports each of them (auto-review's too) as the pane that started that service
-      const id = fileId ?? (herdr?.kind === "id" && UUID.test(herdr.value) ? herdr.value : undefined);
-      return id ? { id, path: source?.path } : undefined;
-    }
-    case "omp": {
-      const path = source?.path ?? (herdr?.kind === "path" ? herdr.value : undefined);
-      return path ? { path } : undefined;
-    }
-    case "gemini": {
-      let id = herdr?.kind === "id" && UUID.test(herdr.value) ? herdr.value : undefined;
-      if (!id && geminiHead)
-        try {
-          const v = JSON.parse(geminiHead.split("\n")[0]!)?.sessionId;
-          if (typeof v === "string" && UUID.test(v)) id = v;
-        } catch {}
-      return id ? { id, path: source?.path } : undefined;
-    }
-  }
-  return undefined;
+  return adapterOf(agent)?.sessionOf({ source, fileId, reported: herdr, head });
 }
 
-/** The pane's process that is the agent itself (Herdr lists the pane's foreground processes). */
+/** The pane's process that is the agent itself (the backend lists the pane's foreground processes). */
 export function agentProcess(agent: string, procs: { pid: number; argv: string[] }[]) {
-  const is = (p: { argv: string[] }) => {
-    const b = basename(p.argv[0] ?? "");
-    if (agent === "claude") return b.startsWith("claude");
-    if (agent === "codex") return b === "codex";
-    return p.argv.slice(0, 3).some((a) => basename(a).startsWith(agent));
-  };
-  return procs.find(is);
+  const a = adapterOf(agent);
+  return procs.find((p) => (a ? a.isProcess(p.argv) : p.argv.slice(0, 3).some((x) => basename(x).startsWith(agent))));
 }

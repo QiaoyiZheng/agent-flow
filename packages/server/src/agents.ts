@@ -1,20 +1,13 @@
 // How each agent kind is launched with the agent-flow protocol injected. Flags come from the step-0 spikes
 // (spikes/s2s3-agents/RESULT.md); docs/design.md section 9 explains each one.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentKind } from "@af/core";
+import { type AgentConfig, type Role, adapterFor, adapters } from "./agents-kit/index.ts";
 
-/** The protocol an agent is started with: a team member (mode 2) or a router. */
-export type Role = "member" | "router";
-
-export interface AgentConfig {
-  /** Extra flags per kind, appended after the injection flags. From ~/.agent-flow/config.json. */
-  args: Partial<Record<AgentKind, string[]>>;
-  /** Settings file with agent-flow's SessionStart hook, passed to claude with --settings. */
-  claudeSettings?: string;
-}
+export type { AgentConfig, Role } from "./agents-kit/index.ts";
+export { codexProfileToml, writeCodexProfile } from "./agents-kit/index.ts";
 
 /**
  * claude settings that add one SessionStart hook: it tells agent-flow which conversation file the agent
@@ -28,7 +21,7 @@ export function writeClaudeSettings(home: string, sock: string, af: string) {
   return file;
 }
 
-export const newSessionId = (kind: AgentKind) => kind === "claude" ? crypto.randomUUID() : undefined;
+export const newSessionId = (kind: AgentKind) => adapterFor(kind).newSessionId?.();
 export const configForHost = (config: AgentConfig, local: boolean) => local ? config : { ...config, claudeSettings: undefined };
 
 /**
@@ -37,26 +30,12 @@ export const configForHost = (config: AgentConfig, local: boolean) => local ? co
  * since nobody watches it approve each step.
  */
 export function plainArgs(kind: AgentKind, config: AgentConfig, session?: string): string[] {
-  const extra = config.args[kind] ?? [];
-  switch (kind) {
-    case "claude":
-      return [...(session ? ["--session-id", session] : []), ...(config.claudeSettings ? ["--settings", config.claudeSettings] : []), ...extra];
-    case "codex":
-      // network_access: the af CLI talks to the server over a Unix socket, which codex's sandbox blocks otherwise
-      return ["-c", "check_for_update_on_startup=false", "--no-alt-screen", "-c", "sandbox_workspace_write.network_access=true", ...extra];
-    case "omp":
-      return [...extra];
-    case "gemini":
-      // no --session-id (see launchArgs)
-      return [...extra];
-  }
+  return adapterFor(kind).plainArgs(config.args[kind] ?? [], config, session);
 }
 
+/** Each agent's default flags (its adapter's). Override in ~/.agent-flow/config.json: {"args": {"codex": []}}. */
 export const DEFAULT_CONFIG: AgentConfig = {
-  // gemini and codex: YOLO (no approval prompt per command or file write; the user's choice, 2026-11-11). Gemini allows
-  // YOLO only as a flag, not in its settings file; codex's is --dangerously-bypass-approvals-and-sandbox (no sandbox
-  // either, so af reaches the server's socket). Override in ~/.agent-flow/config.json: {"args": {"codex": []}}.
-  args: { claude: ["--permission-mode", "auto"], gemini: ["--approval-mode=yolo"], codex: ["--dangerously-bypass-approvals-and-sandbox"] },
+  args: Object.fromEntries(adapters().filter((a) => a.defaultArgs).map((a) => [a.kind, a.defaultArgs!])),
 };
 
 export function loadConfig(home: string): AgentConfig {
@@ -67,60 +46,9 @@ export function loadConfig(home: string): AgentConfig {
 }
 
 /**
- * Flags that start `kind` with the protocol injected. Herdr types the command into a shell, and macOS caps
- * a typed line at 1024 bytes (MAX_CANON), so the protocol text never goes on the command line: claude and
- * omp take a file path, codex takes a profile name.
+ * Flags that start `kind` with the protocol injected (each adapter's protocolArgs says how). The protocol text never
+ * goes on the command line: the command is typed into a shell, and macOS caps a typed line at 1024 bytes.
  */
 export function launchArgs(kind: AgentKind, role: Role, protocolFile: string, config: AgentConfig, session?: string, codexProfile?: string): string[] {
-  const extra = config.args[kind] ?? [];
-  switch (kind) {
-    case "claude":
-      // --session-id: lets agent-flow find the transcript it renders (~/.claude/projects/*/<id>.jsonl)
-      return ["--append-system-prompt-file", protocolFile, ...(session ? ["--session-id", session] : []), ...(config.claudeSettings ? ["--settings", config.claudeSettings] : []), ...extra];
-    case "codex":
-      // --no-alt-screen: in the alternate screen Herdr keeps no scrollback, so the UI could not scroll codex back
-      // codexProfile: the profile is already written where codex runs (another machine: see codexProfileToml)
-      return ["-p", codexProfile ?? writeCodexProfile(role, protocolFile), "--no-alt-screen", "-c", "sandbox_workspace_write.network_access=true", ...extra];
-    case "omp":
-      return [`--append-system-prompt=${protocolFile}`, ...extra];
-    case "gemini":
-      // Gemini CLI has no flag that adds to its system prompt (GEMINI_SYSTEM_MD replaces all of it, and goes stale
-      // with every update), so the protocol is its first message: -i runs it and stays interactive, and "@<file>"
-      // is Gemini's own way of putting a file's text into a message (the folder must be in its workspace).
-      // No --session-id: answering Gemini's folder-trust dialog restarts it with the same arguments, and with a fixed
-      // session id that restart fails ("already exists") and Gemini exits. The conversation is found by folder.
-      return [
-        "--include-directories",
-        dirname(protocolFile),
-        "-i",
-        `@${protocolFile} These are your agent-flow instructions for this whole session. Reply only: ready`,
-        ...extra,
-      ];
-  }
+  return adapterFor(kind).protocolArgs(role, protocolFile, config.args[kind] ?? [], config, session, codexProfile);
 }
-
-const TOML_LITERAL_FENCE = "'".repeat(3);
-
-/** The codex profile for `codex -p agent-flow-<role>`: the protocol as its developer instructions. */
-export function codexProfileToml(role: Role, text: string) {
-  const name = `agent-flow-${role}`;
-  if (text.includes(TOML_LITERAL_FENCE)) throw new Error(`the ${role} protocol must not contain ${TOML_LITERAL_FENCE}; it is embedded as a TOML literal string`);
-  const toml = [
-    `# Written by agent-flow for agents it starts with \`codex -p ${name}\`. Safe to delete.`,
-    "check_for_update_on_startup = false",
-    `developer_instructions = ${TOML_LITERAL_FENCE}`,
-    `${text}${TOML_LITERAL_FENCE}`,
-    "",
-  ].join("\n");
-  return { name, file: `${name}.config.toml`, toml };
-}
-
-/** codex reads $CODEX_HOME/<name>.config.toml for `-p <name>`. Writes agent-flow-<role>.config.toml and returns <name>. */
-export function writeCodexProfile(role: Role, protocolFile: string, codexHome = process.env.CODEX_HOME ?? join(homedir(), ".codex")) {
-  const p = codexProfileToml(role, readFileSync(protocolFile, "utf8"));
-  mkdirSync(codexHome, { recursive: true });
-  writeFileSync(join(codexHome, p.file), p.toml);
-  return p.name;
-}
-
-

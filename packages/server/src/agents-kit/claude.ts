@@ -1,0 +1,39 @@
+import { basename } from "node:path";
+import { ESC_ESC, fromBottom } from "./screen.ts";
+import type { AgentAdapter } from "./types.ts";
+
+export const claude: AgentAdapter = {
+  kind: "claude",
+  defaultArgs: ["--permission-mode", "auto"],
+  // lets agent-flow find the transcript it renders (~/.claude/projects/*/<id>.jsonl)
+  newSessionId: () => crypto.randomUUID(),
+  plainArgs: (extra, config, session) => [...(session ? ["--session-id", session] : []), ...(config.claudeSettings ? ["--settings", config.claudeSettings] : []), ...extra],
+  protocolArgs: (_role, protocolFile, extra, config, session) => ["--append-system-prompt-file", protocolFile, ...(session ? ["--session-id", session] : []), ...(config.claudeSettings ? ["--settings", config.claudeSettings] : []), ...extra],
+
+  options: {
+    value: ["--settings", "--permission-mode", "--model", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file", "--effort", "--fallback-model", "--agent", "--agents", "--setting-sources", "--output-format", "--input-format", "--name", "-n", "--debug-file", "--max-budget-usd", "--json-schema", "--plugin-dir", "--session-id", "--resume", "-r", "--from-pr"],
+    many: ["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--mcp-config", "--betas", "--tools", "--file"],
+    // a new or another conversation, or a one-shot run
+    drop: ["--session-id", "--resume", "-r", "--continue", "-c", "--fork-session", "--from-pr", "--print", "-p"],
+    files: ["--settings", "--append-system-prompt-file"],
+  },
+  resumeArgs: (kept, session) => (session.id ? [...kept, "--resume", session.id] : undefined),
+  sessionOf: ({ source, fileId }) => (fileId ? { id: fileId, path: source!.path } : undefined),
+  isProcess: (argv) => basename(argv[0] ?? "").startsWith("claude"),
+
+  controls: {
+    interrupt: [{ keys: ["esc"] }],
+    // from an empty input: whatever is typed goes first, or Esc Esc would only clear it
+    rewind: [{ clearBox: true }, ...ESC_ESC],
+    clear: [{ clearBox: true }],
+    // the first Ctrl+C clears the box (and arms "Press Ctrl-C again to exit"), the second exits.
+    // Ctrl+D right after the first one does nothing (checked live), so it is not used here.
+    exit: [{ keys: ["ctrl+c"] }, { wait: 300 }, { keys: ["ctrl+c"] }],
+  },
+  // Enter while it works queues the message ("ctrl+enter to send now" under the box); Ctrl+Enter sends it now
+  steerNow: { waiting: /to send now/i, keys: ["ctrl+enter"] },
+  rewindHint: "Pick the message to go back to, then choose Restore conversation.",
+
+  // "❯" + no-break space + text
+  inputText: (lines) => fromBottom(lines, (t) => t.match(/^❯\u00a0(.*)$/)?.[1]?.trim()),
+};
