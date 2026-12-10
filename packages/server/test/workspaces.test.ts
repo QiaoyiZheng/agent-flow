@@ -562,7 +562,7 @@ describe("workspaces: remote machines", () => {
     expect(r).toMatchObject({ waking: true, queued: { body: "carry on" } });
     // started in its pane on its thread: `codex resume --yolo <id>` in the folder it ran in
     for (let i = 0; i < 50 && !backend.panes.get(pane)!.typed.length; i++) await Bun.sleep(20);
-    expect(backend.panes.get(pane)!.typed).toEqual([`cd '${home}' && 'codex' 'resume' '--yolo' '${id}'`]);
+    expect(backend.panes.get(pane)!.typed).toEqual([`cd '${home}' && 'codex' 'resume' '-c' 'check_for_update_on_startup=false' '--yolo' '${id}'`]);
     expect(w.queue[pane]!.map((q) => q.body)).toEqual(["carry on"]);
     // its input box is up: the message goes out by itself
     backend.panes.get(pane)!.agent = { name: "", kind: "codex", args: [], status: "idle" };

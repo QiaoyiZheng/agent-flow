@@ -51,7 +51,8 @@ export const codex: AgentAdapter = {
     many: ["-i", "--image"],
     drop: ["-i", "--image", "--last", "--all"],
   },
-  resumeArgs: (kept, session) => (session.id ? ["resume", ...kept, session.id] : undefined),
+  // started again by agent-flow, nobody may be there to answer its "update available" question
+  resumeArgs: (kept, session) => (session.id ? ["resume", ...(kept.includes("check_for_update_on_startup=false") ? [] : ["-c", "check_for_update_on_startup=false"]), ...kept, session.id] : undefined),
   sessionOf: ({ source, fileId, reported }) => {
     // the file shown first: codex 0.172 runs all its TUIs' conversations in one background service, and the
     // backend's hook reports each of them (auto-review's too) as the pane that started that service
